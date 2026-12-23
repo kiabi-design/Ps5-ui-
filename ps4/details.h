@@ -1,0 +1,157 @@
+// PS5-style page for one app: information and trophies (read-only)
+#pragma once
+#include <fcntl.h>
+#include <strings.h>
+#include <atomic>
+#include <sqlite3.h>
+#include <pthread.h>
+#include "games.h"
+
+struct Trophy { std::string name, text; int grade; bool unlocked; };
+struct Details {
+    std::vector<std::pair<std::string, std::string>> info;
+    std::vector<Trophy> trophies;
+};
+static uint64_t fileSize(const std::string &path) { // lseek: the SDK's struct stat does not match the PS4 kernel
+    int f = open(path.c_str(), O_RDONLY);
+    if (f < 0) return 0;
+    off_t n = lseek(f, 0, SEEK_END);
+    close(f);
+    return n > 0 ? n : 0;
+}
+static std::string commId(const std::string &id) { // trophy set id from npbind.dat
+    for (const char *dir : {"/system_data/priv/appmeta/", "/user/appmeta/"}) {
+        FILE *f = fopen((dir + id + "/npbind.dat").c_str(), "rb");
+        if (!f) continue;
+        char b[4096];
+        size_t n = fread(b, 1, sizeof(b), f);
+        fclose(f);
+        for (size_t i = 0; i + 12 <= n; i++)
+            if (!memcmp(b + i, "NPWR", 4)) return std::string(b + i, 12);
+    }
+    return "";
+}
+static std::string column(sqlite3_stmt *s, int i) {
+    const unsigned char *t = sqlite3_column_text(s, i);
+    return t ? (const char *)t : "";
+}
+static pthread_mutex_t trophyLock = PTHREAD_MUTEX_INITIALIZER; // SQLite is built single-threaded
+// in-memory copy of the trophy database, never writes to the file
+static sqlite3 *openTrophyDb(int user) {
+    char path[128];
+    snprintf(path, sizeof(path), "/user/home/%08x/trophy/db/trophy_local.db", user);
+    uint64_t size = fileSize(path);
+    unsigned char *data = size > 20 ? (unsigned char *)sqlite3_malloc64(size) : 0;
+    FILE *f = data ? fopen(path, "rb") : 0;
+    bool ok = f && fread(data, 1, size, f) == size;
+    if (f) fclose(f);
+    if (!ok) return sqlite3_free(data), nullptr;
+    data[18] = data[19] = 1;
+    sqlite3 *db = 0;
+    sqlite3_open(":memory:", &db);
+    if (sqlite3_deserialize(db, "main", data, size, size, SQLITE_DESERIALIZE_FREEONCLOSE | SQLITE_DESERIALIZE_READONLY) != SQLITE_OK)
+        return sqlite3_close(db), nullptr;
+    return db;
+}
+// same tables and columns as Apollo Save Tool reads
+static void loadTrophies(Details &d, const ui::Game &g, int user) {
+    sqlite3 *db = openTrophyDb(user);
+    sqlite3_stmt *s = 0;
+    if (db) {
+        std::string np = commId(g.id);
+        int set = -1;
+        if (sqlite3_prepare_v2(db, "SELECT id, trophy_title_id, title FROM tbl_trophy_title WHERE status = 0", -1, &s, 0) == SQLITE_OK)
+            while (sqlite3_step(s) == SQLITE_ROW)
+                if (np.empty() ? !strcasecmp(column(s, 2).c_str(), g.name.c_str()) : !column(s, 1).compare(0, 12, np))
+                    set = sqlite3_column_int(s, 0);
+        sqlite3_finalize(s);
+        s = 0;
+        char q[160];
+        snprintf(q, sizeof(q), "SELECT title, description, grade, unlocked FROM tbl_trophy_flag WHERE title_id = %d", set);
+        if (set >= 0 && sqlite3_prepare_v2(db, q, -1, &s, 0) == SQLITE_OK)
+            while (sqlite3_step(s) == SQLITE_ROW)
+                d.trophies.push_back({column(s, 0), column(s, 1), sqlite3_column_int(s, 2), sqlite3_column_int(s, 3) != 0});
+        sqlite3_finalize(s);
+    }
+    sqlite3_close(db);
+}
+static Details loadDetails(const ui::Game &g, int user) {
+    Details d;
+    bool ext = g.meta.find("external") != std::string::npos;
+    std::string root = ext ? "/mnt/ext0/user/" : "/user/", sfo = g.meta + "/param.sfo";
+    uint64_t bytes = fileSize(root + "app/" + g.id + "/app.pkg") + fileSize(root + "patch/" + g.id + "/patch.pkg");
+    char size[32];
+    snprintf(size, sizeof(size), bytes >> 30 ? tr("%.1f GB", "%.1f ГБ") : tr("%.0f MB", "%.0f МБ"), bytes >> 30 ? bytes / 1073741824.0 : bytes / 1048576.0);
+    d.info = {{tr("Title ID", "ID игры"), g.id}, {tr("Version", "Версия"), sfoGet(sfo, "APP_VER")},
+              {tr("Size", "Размер"), bytes >> 20 ? size : tr("unknown (disc?)", "неизвестно (диск?)")},
+              {tr("Storage", "Хранилище"), ext ? tr("External", "Внешнее") : tr("Internal", "Внутреннее")},
+              {tr("Category", "Категория"), sfoGet(sfo, "CATEGORY")}, {"Content ID", sfoGet(sfo, "CONTENT_ID")}};
+    pthread_mutex_lock(&trophyLock);
+    loadTrophies(d, g, user);
+    pthread_mutex_unlock(&trophyLock);
+    return d;
+}
+static void drawDetails(uint32_t *fb, FT_Face f, const uint32_t *base, const ui::Game &g, const Details &d, int scroll) {
+    using namespace ui;
+    memcpy(fb, base, W * H * 4);
+    rrect(fb, 96, 80, 220, 220, 32, 0x46557a, 255, g.icon);
+    text(fb, f, 60, 352, 180, clip(g.name, 48), 0xffffff, 255);
+    text(fb, f, 28, 354, 232, g.id, 0xffffff, 160);
+    rrect(fb, 96, 340, 640, 660, 28, 0x000000, 130);
+    for (int i = 0; i < (int)d.info.size(); i++) {
+        text(fb, f, 24, 136, 400 + i * 100, d.info[i].first, 0xffffff, 140);
+        text(fb, f, i == 5 ? 24 : 34, 136, 444 + i * 100, d.info[i].second, 0xffffff, 255);
+    }
+    rrect(fb, 776, 340, 1048, 660, 28, 0x000000, 130);
+    const uint32_t color[5] = {0x888888, 0xaecbfa, 0xf2c14e, 0xc8ccd4, 0xc57b46};
+    int total = d.trophies.size(), done = 0, got[5] = {0};
+    for (auto &t : d.trophies)
+        if (t.unlocked) done++, got[t.grade > 0 && t.grade < 5 ? t.grade : 0]++;
+    if (!total) return (void)text(fb, f, 34, 820, 420, tr("No trophies found for this app", "Трофеи для этого приложения не найдены"), 0xffffff, 220);
+    char head[96];
+    snprintf(head, sizeof(head), "%s  %d / %d   %d%%", tr("Trophies", "Трофеи"), done, total, done * 100 / total);
+    text(fb, f, 36, 820, 405, head, 0xffffff, 255);
+    for (int i = 1; i < 5; i++) {
+        rrect(fb, 1400 + (i - 1) * 100, 376, 32, 32, 16, color[i], 255);
+        text(fb, f, 28, 1440 + (i - 1) * 100, 402, std::to_string(got[i]), 0xffffff, 255);
+    }
+    rrect(fb, 820, 432, 960, 8, 4, 0xffffff, 60);
+    if (done) rrect(fb, 820, 432, 960 * done / total < 8 ? 8 : 960 * done / total, 8, 4, 0xffffff, 255);
+    for (int i = 0; i < 6 && scroll + i < total; i++) {
+        const Trophy &t = d.trophies[scroll + i];
+        int y = 462 + i * 86, a = t.unlocked ? 255 : 120;
+        rrect(fb, 820, y + 10, 56, 56, 28, color[t.grade > 0 && t.grade < 5 ? t.grade : 0], a);
+        text(fb, f, 30, 904, y + 34, clip(t.name, 52), 0xffffff, a);
+        text(fb, f, 22, 904, y + 66, clip(t.text, 72), 0xffffff, a * 3 / 4);
+        if (t.unlocked) text(fb, f, 24, 1680, y + 34, tr("Earned", "Получен"), 0x2ecc71, 255);
+    }
+}
+static void cardText(const Details &d, std::string &info, std::string &trophies, int &percent) {
+    info = tr("Version ", "Версия ") + d.info[1].second + "   " + d.info[2].second;
+    int total = d.trophies.size(), done = 0;
+    for (auto &t : d.trophies) done += t.unlocked;
+    percent = total ? done * 100 / total : -1;
+    trophies = total ? std::to_string(done) + " / " + std::to_string(total) + tr(" earned", " получено") : tr("No trophies", "Нет трофеев");
+}
+struct DetailsLoader { // reads details in a thread so the home screen never stalls
+    std::atomic<int> state{0}; // 0 idle, 1 working, 2 ready
+    ui::Game game;
+    int user = 0;
+    Details out;
+    static void *work(void *arg) {
+        DetailsLoader *l = (DetailsLoader *)arg;
+        l->out = loadDetails(l->game, l->user);
+        l->state = 2;
+        return 0;
+    }
+    void request(const ui::Game &g, int u) {
+        game = g, game.icon = 0, user = u, state = 1;
+        pthread_t t;
+        pthread_attr_t attr;
+        pthread_attr_init(&attr);
+        pthread_attr_setstacksize(&attr, 1 << 20); // SQLite needs more than the default
+        if (pthread_create(&t, &attr, work, this)) state = 0;
+        else pthread_detach(t);
+        pthread_attr_destroy(&attr);
+    }
+};

@@ -161,10 +161,13 @@ static void roundButton(uint32_t *fb, int kind, int x, int y, bool on, const uin
                 mask[kind][j * 64 + i] = hits * 255 / 16;
             }
     }
+    if (!on && !logo) // soft shadow keeps white icons visible on a light wallpaper
+        for (int j = 0; j < 62; j++)
+            for (int i = 0; i < 62; i++) put(fb, x + i + 2, y + j + 2, 0, mask[kind][j * 64 + i] / 2);
     for (int j = 0; j < 64; j++)
         for (int i = 0; i < 64; i++) {
             float px = i + 0.5f - 32, py = j + 0.5f - 32;
-            put(fb, x + i, y + j, 0xffffff, cover(hypotf(px, py) - 31.5f) * (on ? 255 : 50) / 255);
+            if (on) put(fb, x + i, y + j, 0xffffff, cover(hypotf(px, py) - 31.5f));
             if (!logo) put(fb, x + i, y + j, on ? 0x10131c : 0xffffff, mask[kind][j * 64 + i]);
             else if (i >= 10 && i < 54 && j >= 10 && j < 54) {
                 uint32_t p = logo[(j - 10) * 44 + i - 10];
@@ -194,8 +197,10 @@ static const uint32_t *logo = 0; // of the active HEN; without one the star is d
 static std::string clockTime, clockDate; // top right corner
 static void roundButtons(uint32_t *fb, FT_Face f, int focus, const char *hen) {
     const char *name[3] = {hen, tr("Settings", "Настройки"), tr("Power", "Питание")};
+    int clock = width(f, 42, clockTime), date = width(f, 24, clockDate);
+    int right = 1856 - (clock > date ? clock : date) - 24; // the buttons stand next to the clock
     for (int i = 0; i < 3; i++) {
-        int x = 1340 + i * 90;
+        int x = right - 64 - (2 - i) * 72;
         roundButton(fb, i, x, 48, focus == 4 + i, i ? 0 : logo);
         if (focus == 4 + i) centered(fb, f, 24, x + 32, 142, name[i], 0xffffff, 230);
     }
@@ -206,7 +211,7 @@ static void roundButtons(uint32_t *fb, FT_Face f, int focus, const char *hen) {
 static void draw(uint32_t *fb, FT_Face f, const std::vector<Game> &games, const std::vector<int> &counts, const std::string &folder,
                  int sel, float pos, const uint32_t *base, const std::string &status, int focus, int tab,
                  const std::set<std::string> &running, const char *hen, int fade,
-                 const std::string &card1, const std::string &card2, int percent) {
+                 const std::string &card1, const std::string &card2, int percent, float dash = 0) {
     memcpy(fb, base, W * H * 4);
     roundButtons(fb, f, focus, hen);
     if (folder.empty()) {
@@ -237,8 +242,9 @@ static void draw(uint32_t *fb, FT_Face f, const std::vector<Game> &games, const 
         text(fb, f, 30, x, 782, folder.empty() ? tr("Create a folder", "Создать папку") : tr("Choose games and apps", "Выбрать игры и приложения"), 0xffffff, 200);
         return;
     }
-    if (!fade) return; // hidden while scrolling: nothing to draw
-    auto a = [fade](int v) { return v * fade / 255; }; // the whole lower block fades in
+    int shown = dash < 0.5f ? (int)(fade * (1 - dash * 2)) : 0; // gives way to the widgets
+    if (!shown) return; // hidden while scrolling: nothing to draw
+    auto a = [shown](int v) { return v * shown / 255; }; // the whole lower block fades in
     bool dir = counts[sel] >= 0, open = running.count(games[sel].id), play = focus == 0 || focus == 8;
     text(fb, f, 72, 96, 690, clip(games[sel].name, 44), 0xffffff, a(255));
     std::string sub = dir ? std::string(tr("Folder. Items: ", "Папка. Элементов: ")) + std::to_string(counts[sel]) : games[sel].id;

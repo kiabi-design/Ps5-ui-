@@ -6,6 +6,7 @@
 #include "menu.h"
 #include "extra.h"
 #include "details.h"
+#include "dash.h"
 #include "folders.h"
 #include "patches.h"
 #include "hen.h"
@@ -74,7 +75,13 @@ int main() {
     std::string status = !root ? tr("Jailbreak failed: enable GoldHEN and restart the app",
                                     "Нет доступа: включите GoldHEN и перезапустите приложение")
                                : "";
-    bool page = false, menuAtDots = false;
+    int page = 0; // 0 home, 1 information, 2 trophies
+    bool menuAtDots = false, connected = false;
+    static TotalsLoader totalsLoader;
+    Totals totals;
+    bool totalsReady = false;
+    float dash = 0; // widgets: 0 hidden, 1 in place; focus 11
+    int back = 9;   // where "up" returns from the widgets
     std::map<std::string, Details> cache;
     static DetailsLoader loader;
     static UpdateCheck update;
@@ -134,7 +141,7 @@ int main() {
         pos = sel, speed = 0, loaded = "", shownId = "", fade = 0, dirty = 2;
         if (games.empty()) ui::compose(base, 0);
         if (games.empty() && (focus == 1 || focus >= 8)) focus = 0;
-        if (!games.empty() && counts[sel] >= 0 && focus >= 9) focus = 0;
+        if (!games.empty() && counts[sel] >= 0 && (focus == 9 || focus == 10)) focus = 0;
     };
     auto present = [&] { scene->SubmitFlip(frame); scene->FrameWait(frame); scene->FrameBufferSwap(); frame++; };
     auto save = [&] { if (!saveFolders(folders)) status = tr("Could not save folders", "Не удалось сохранить папки"); };
@@ -160,6 +167,7 @@ int main() {
                 d.buttons |= sx < 0 ? ORBIS_PAD_BUTTON_LEFT : ORBIS_PAD_BUTTON_RIGHT;
             else if (d.connected && abs(sy) > 70)
                 d.buttons |= sy < 0 ? ORBIS_PAD_BUTTON_UP : ORBIS_PAD_BUTTON_DOWN;
+            if ((bool)d.connected != connected) connected = d.connected, dirty = 2;
             unsigned down = d.buttons & ~prev;
             prev = d.buttons;
             // holding left/right keeps scrolling until the end of the row
@@ -208,8 +216,8 @@ int main() {
             }
             if (page) { // information and trophies page
                 if ((down & ORBIS_PAD_BUTTON_UP) && scroll > 0) scroll--, dirty = 2;
-                if ((down & ORBIS_PAD_BUTTON_DOWN) && scroll + 6 < (int)details.trophies.size()) scroll++, dirty = 2;
-                if (down & ORBIS_PAD_BUTTON_CIRCLE) page = false, dirty = 2;
+                if ((down & ORBIS_PAD_BUTTON_DOWN) && page == 2 && scroll + 6 < (int)details.trophies.size()) scroll++, dirty = 2;
+                if (down & ORBIS_PAD_BUTTON_CIRCLE) page = 0, dirty = 2;
                 down = 0;
             }
             if (item >= 0) { // menu
@@ -266,7 +274,7 @@ int main() {
                         status = tr("Folder deleted, its contents are back on the home screen",
                                     "Папка удалена, её содержимое вернулось на главный экран");
                     } else if (t >= 0 && pick == CLOSE_APP) closeApp(target), checked = 0, scanning = false;
-                    else if (t >= 0 && pick == INFO) details = loadDetails(games[t], user), page = true, scroll = 0;
+                    else if (t >= 0 && pick == INFO) details = loadDetails(games[t], user), page = 1, scroll = 0;
                     else if (pick == TAKE_OUT && opened >= 0) folders[opened].ids.erase(target), save(), rebuild("");
                     else if (t >= 0 && pick == RENAME) {
                         std::string name = cleanName(keyboard(user, tr("New name", "Новое название"), present));
@@ -304,6 +312,10 @@ int main() {
             bool up = down & ORBIS_PAD_BUTTON_UP, dn = down & ORBIS_PAD_BUTTON_DOWN;
             bool cross = down & ORBIS_PAD_BUTTON_CROSS;
             int was = focus;
+            if (focus == 11) { // widgets: only "up" or circle leave; Options is off
+                if (down & ORBIS_PAD_BUTTON_CIRCLE) up = true;
+                down = 0, cross = left = right = dn = false;
+            }
             bool onFolder = !games.empty() && counts[sel] >= 0;
             if (opened >= 0 && (down & ORBIS_PAD_BUTTON_CIRCLE) && item < 0) { // leave the folder
                 std::string id = "F:" + std::to_string(opened);
@@ -328,13 +340,20 @@ int main() {
                 if (left) focus = 8;
                 if (right) focus = 1;
                 if (up) focus = 0;
-                if (dn && !onFolder) focus = 9;
+                if (dn) {
+                    if (onFolder) back = focus, focus = 11; // folders have no cards
+                    else focus = 9;
+                }
+            } else if (focus == 11) { // widgets
+                if (up) focus = back;
             } else { // cards
+                if (dn) back = focus, focus = 11;
                 if (left) focus = 9;
                 if (right) focus = 10;
                 if (up) focus = 8;
             }
             if (focus != was) dirty = 2;
+            if (focus == 11 && was != 11 && totalsLoader.state == 0) totalsLoader.request(user); // fresh numbers
             if (cross && focus == 4) { // a HEN may have been loaded since the start
                 const char *now = activeHen();
                 if (strcmp(now, hen)) hen = now, free((void *)ui::logo), ui::logo = henLogo(hen), dirty = 2;
@@ -354,7 +373,7 @@ int main() {
                         {tr("Restart", "Перезагрузить"), RESTART}, {tr("Cancel", "Отмена"), CANCEL}},
                 item = 3, powerMenu = true, dirty = 2;
             else if (cross && (focus == 9 || focus == 10) && !games.empty() && counts[sel] < 0)
-                details = loadDetails(games[sel], user), page = true, scroll = 0, dirty = 2;
+                details = loadDetails(games[sel], user), page = focus == 9 ? 1 : 2, scroll = 0, dirty = 2;
             else if ((down & ORBIS_PAD_BUTTON_OPTIONS) || (cross && focus == 1 && !games.empty())) {
                 rows.clear(), item = 0, dirty = 2, powerMenu = false;
                 menuAtDots = cross && focus == 1;
@@ -474,6 +493,12 @@ int main() {
             } else updateInfo = tr("latest version", "последняя версия");
             update.state = 0, dirty = 2;
         }
+        if (totalsLoader.state == 2) totals = totalsLoader.out, totalsReady = true, totalsLoader.state = 0, dirty = 2;
+        if (dash != (focus == 11)) { // 0.3 s up or down
+            dash += (focus == 11 ? dt : -dt) / 0.3f;
+            dash = dash > 1 ? 1 : dash < 0 ? 0 : dash;
+            dirty = 2;
+        }
         if (loader.state == 2) {
             cache[loader.game.id] = loader.out, loader.state = 0, dirty = 2;
         }
@@ -487,9 +512,12 @@ int main() {
         if (picking)
             drawPicker(fb, face, base, folders[pickFolder].name, all, apps, folders, pickFolder, chosen, pickRow, pickTop);
         else if (patching) drawPatches(fb, face, base, patchGame, patchVersion, patches, patchRow, patchError);
-        else if (page) drawDetails(fb, face, base, games[sel], details, scroll);
-        else ui::draw(fb, face, games, counts, opened >= 0 ? folders[opened].name : "", sel, pos, base, status, focus, tab,
-                      running, hen, fade, card1, card2, percent);
+        else if (page) drawDetails(fb, face, base, games[sel], details, scroll, page);
+        else {
+            ui::draw(fb, face, games, counts, opened >= 0 ? folders[opened].name : "", sel, pos, base, status, focus, tab,
+                     running, hen, fade, card1, card2, percent, dash);
+            if (dash > 0) drawDash(fb, face, totals, totalsReady, connected, dash);
+        }
         if (item >= 0) {
             std::vector<std::string> labels;
             for (auto &row : rows) labels.push_back(row.first);

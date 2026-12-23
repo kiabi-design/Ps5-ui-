@@ -7,6 +7,7 @@
 #include "extra.h"
 #include "details.h"
 #include "dash.h"
+#include "sfx.h"
 #include "folders.h"
 #include "patches.h"
 #include "hen.h"
@@ -22,7 +23,7 @@ static void die(const char *msg) {
 
 // menu actions
 enum Act { CANCEL, CLOSE_APP, INFO, RENAME, DELETE, DELETE_YES, NEW_FOLDER, PICK, RENAME_FOLDER, DELETE_FOLDER, DELETE_FOLDER_YES,
-           TAKE_OUT, PATCHES, REDIRECT, PS4_SETTINGS, REST, OFF, RESTART };
+           TAKE_OUT, PATCHES, REDIRECT, PS4_SETTINGS, REST, OFF, RESTART, SOUND };
 typedef std::vector<std::pair<std::string, Act>> Menu;
 
 static bool isFolder(const std::string &id) { return !id.compare(0, 2, "F:"); }
@@ -55,7 +56,9 @@ int main() {
     int tab = 0, opened = -1;         // index of the open folder
     sceCommonDialogInitialize();
     art::load("/app0/assets/trophies/"); // before the jailbreak changes what /app0 means
+    sfx::start("/app0/assets/sounds/");
     bool root = jailbreak();
+    if (root) sfx::loadSetting();
     std::set<std::string> running, found; // open apps; "found" is the check in progress
     std::map<std::string, int> open;
     size_t checking = 0;
@@ -185,6 +188,11 @@ int main() {
             unsigned held = d.buttons & arrows;
             if (down & held) repeat = sceKernelGetProcessTime() + 350000;
             else if (held && sceKernelGetProcessTime() >= repeat) down |= held, repeat = sceKernelGetProcessTime() + 100000;
+            const unsigned pressed = down;
+            auto where = [&] { return std::vector<int>{focus, sel, tab, scroll, pickRow, patchRow, libRow}; };
+            const std::vector<int> wasAt = where();
+            const int wasItem = item, wasFocus = focus, wasFolder = opened;
+            const int wasScreen = picking || patching ? 1 : page == 4 ? 2 : page ? 1 : 0; // depth
             if (picking) { // choosing what goes into a folder
                 int n = all.size();
                 if ((down & ORBIS_PAD_BUTTON_UP) && pickRow > 0) pickRow--, dirty = 2;
@@ -255,6 +263,7 @@ int main() {
                 if (down & ORBIS_PAD_BUTTON_CIRCLE) item = -1, dirty = 2;
                 if (down & ORBIS_PAD_BUTTON_CROSS) {
                     Act pick = rows[item].second;
+                    sfx::play(sfx::PROMPT_ENTER); // at once: some actions open the keyboard
                     item = -1, dirty = 2;
                     int t = -1, dir = -1; // the tile and folder the menu belongs to
                     for (int i = 0; i < (int)games.size(); i++)
@@ -264,6 +273,12 @@ int main() {
                     else if (pick == OFF) power(POWER_OFF);
                     else if (pick == RESTART) power(POWER_RESTART);
                     else if (pick == PS4_SETTINGS) openSettings(user);
+                    else if (pick == SOUND) {
+                        sfx::setEnabled(!sfx::enabled);
+                        rows[1].first = sfx::enabled ? tr("Sounds: On", "Звуки: вкл") : tr("Sounds: Off", "Звуки: выкл");
+                        item = 1;
+                        sfx::play(sfx::PROMPT_ENTER);
+                    }
                     else if (pick == REDIRECT) {
                         bool wanted = !redirect;
                         const char *result = setRedirect(wanted);
@@ -393,6 +408,7 @@ int main() {
             else if (cross && focus == 5) // this app's own settings
                 rows = {{redirect ? tr("Pin main menu: On", "Зафиксировать главное меню: вкл")
                           : tr("Pin main menu: Off", "Зафиксировать главное меню: выкл"), REDIRECT},
+                        {sfx::enabled ? tr("Sounds: On", "Звуки: вкл") : tr("Sounds: Off", "Звуки: выкл"), SOUND},
                         {tr("PS4 settings", "Настройки PS4"), PS4_SETTINGS},
                         {std::string(tr("Orbita ", "Орбита ")) + APP_VERSION + (updateInfo.empty() ? "" : ": " + updateInfo), CANCEL},
                         {tr("Close", "Закрыть"), CANCEL}},
@@ -451,6 +467,17 @@ int main() {
                 }
                 dirty = 2;
             }
+            const int screen = picking || patching ? 1 : page == 4 ? 2 : page ? 1 : 0;
+            const bool ok = pressed & ORBIS_PAD_BUTTON_CROSS;
+            if (wasItem >= 0) { // a popup menu was open; choosing has already sounded
+                if (pressed & ORBIS_PAD_BUTTON_CIRCLE) sfx::play(sfx::PROMPT_BACK);
+                else if (item >= 0 && item != wasItem && !ok) sfx::play(sfx::NAV);
+            } else if (item >= 0) sfx::play(sfx::PROMPT);
+            else if (screen != wasScreen) sfx::play(screen > wasScreen ? sfx::ENTER : sfx::BACK);
+            else if (opened != wasFolder) sfx::play(opened >= 0 ? sfx::ENTER : sfx::BACK);
+            else if ((focus == 11) != (wasFocus == 11)) sfx::play(focus == 11 ? sfx::WIDGETS_ON : sfx::WIDGETS_OFF);
+            else if (ok && (picking || patching || focus == 4 || ((focus == 0 || focus == 8) && !games.empty()))) sfx::play(sfx::ENTER);
+            else if (where() != wasAt) sfx::play(sfx::NAV);
         }
         if (pos != sel || speed != 0) {
             const float w = 18; // stiffness of a critically damped spring

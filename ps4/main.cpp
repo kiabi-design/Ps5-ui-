@@ -462,8 +462,8 @@ int main() {
         }
         if (update.state == 2) {
             if (update.latest.empty()) {
-                char code[16];
-                snprintf(code, sizeof(code), "0x%X", (unsigned)update.error);
+                char code[32];
+                snprintf(code, sizeof(code), "0x%X / %X", (unsigned)update.error, (unsigned)update.verify);
                 updateInfo = std::string(tr("update check failed ", "обновления не проверены ")) + code;
             } else if (update.newer()) {
                 updateInfo = tr("new version ", "доступна версия ") + update.latest;

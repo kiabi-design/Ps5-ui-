@@ -1,4 +1,4 @@
-// Is there a newer release on GitHub? Asked in a thread; certificates are verified as usual.
+// Is there a newer release on GitHub? Asked in a thread; certificates are always verified.
 #pragma once
 #include <pthread.h>
 #include <stdio.h>
@@ -9,6 +9,7 @@
 #include <orbis/Net.h>
 #include <orbis/Ssl.h>
 #include <orbis/Http.h>
+#include "cacerts.h"
 #include "version.h" // written by build.sh: APP_VERSION, UPDATE_REPO
 
 // "2.15" or "v2.15" as one number; -1 for anything else
@@ -33,6 +34,16 @@ struct UpdateCheck {
     std::atomic<int> state{0}; // 0 idle, 1 asking, 2 answered
     std::string latest;        // empty when the check failed
     int error = 0;             // HTTP status or system error code
+    uint32_t verify = 0;       // why the certificate was refused (flags from the console)
+
+    // the console keeps pointers to these, so they stay for as long as the app runs
+    static int trust(int http) {
+        const int count = sizeof(CA_LIST) / sizeof(CA_LIST[0]);
+        static SslPem pem[count];
+        static SslPem *list[count];
+        for (int i = 0; i < count; i++) pem[i] = {CA_LIST[i], strlen(CA_LIST[i])}, list[i] = &pem[i];
+        return sceHttpsLoadCert(http, count, list, 0, 0);
+    }
 
     static int context() { // network, TLS and HTTP libraries, started once
         static int http = 0;
@@ -45,22 +56,33 @@ struct UpdateCheck {
         if (net < 0) return net;
         int ssl = sceSslInit(304 * 1024);
         if (ssl < 0) return ssl;
-        return http = sceHttpInit(net, ssl, 256 * 1024);
+        int ctx = sceHttpInit(net, ssl, 256 * 1024);
+        if (ctx < 0) return ctx;
+        int loaded = trust(ctx);
+        if (loaded < 0) return loaded;
+        return http = ctx;
     }
     int ask(std::string &answer) { // 0 on success
         int ctx = context();
         if (ctx < 0) return ctx;
         const char *url = "https://api.github.com/repos/" UPDATE_REPO "/releases/latest";
+        verify = 0;
         int tpl = sceHttpCreateTemplate(ctx, "Orbita/" APP_VERSION, ORBIS_HTTP_VERSION_1_1, 1);
         if (tpl < 0) return tpl;
         sceHttpSetResolveTimeOut(tpl, 10000000);
         sceHttpSetConnectTimeOut(tpl, 10000000);
         sceHttpSetSendTimeOut(tpl, 10000000);
-        int conn = sceHttpCreateConnectionWithURL(tpl, url, 0), req = -1, result = conn;
+        // keep-alive on: without it the console may forget the certificates loaded above
+        int conn = sceHttpCreateConnectionWithURL(tpl, url, 1), req = -1, result = conn;
         if (conn >= 0) result = req = sceHttpCreateRequestWithURL(conn, ORBIS_METHOD_GET, url, 0);
         if (req >= 0) {
             int32_t status = 0;
             result = sceHttpSendRequest(req, 0, 0);
+            if (result < 0) { // the SDK declares this one without its parameters
+                int sslError = 0;
+                uint32_t flags = 0;
+                if (((int (*)(int, int *, uint32_t *))sceHttpsGetSslError)(req, &sslError, &flags) >= 0) verify = flags;
+            }
             if (result >= 0) result = sceHttpGetStatusCode(req, &status);
             if (result >= 0 && status != 200) result = status;
             else if (result >= 0) {

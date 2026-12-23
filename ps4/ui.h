@@ -161,10 +161,13 @@ static void roundButton(uint32_t *fb, int kind, int x, int y, bool on, const uin
                 mask[kind][j * 64 + i] = hits * 255 / 16;
             }
     }
+    if (!on && !logo) // soft shadow keeps white icons visible on a light wallpaper
+        for (int j = 0; j < 62; j++)
+            for (int i = 0; i < 62; i++) put(fb, x + i + 2, y + j + 2, 0, mask[kind][j * 64 + i] / 2);
     for (int j = 0; j < 64; j++)
         for (int i = 0; i < 64; i++) {
             float px = i + 0.5f - 32, py = j + 0.5f - 32;
-            put(fb, x + i, y + j, 0xffffff, cover(hypotf(px, py) - 31.5f) * (on ? 255 : 50) / 255);
+            if (on) put(fb, x + i, y + j, 0xffffff, cover(hypotf(px, py) - 31.5f));
             if (!logo) put(fb, x + i, y + j, on ? 0x10131c : 0xffffff, mask[kind][j * 64 + i]);
             else if (i >= 10 && i < 54 && j >= 10 && j < 54) {
                 uint32_t p = logo[(j - 10) * 44 + i - 10];
@@ -192,10 +195,18 @@ static void compose(uint32_t *out, const uint32_t *wall) {
 }
 static const uint32_t *logo = 0; // of the active HEN; without one the star is drawn
 static std::string clockTime, clockDate; // top right corner
+// what the trophy card under Play shows; filled by cardText() in details.h
+static struct TrophyCard {
+    std::string name, when; // the trophy earned last
+    int grade = 0, got[5] = {0};
+    void (*cup)(uint32_t *fb, int grade, int x, int y, int size, int alpha) = 0; // grade 0: the plain cup
+} trophyCard;
 static void roundButtons(uint32_t *fb, FT_Face f, int focus, const char *hen) {
     const char *name[3] = {hen, tr("Settings", "Настройки"), tr("Power", "Питание")};
+    int clock = width(f, 42, clockTime), date = width(f, 24, clockDate);
+    int right = 1856 - (clock > date ? clock : date) - 24; // the buttons stand next to the clock
     for (int i = 0; i < 3; i++) {
-        int x = 1340 + i * 90;
+        int x = right - 64 - (2 - i) * 72;
         roundButton(fb, i, x, 48, focus == 4 + i, i ? 0 : logo);
         if (focus == 4 + i) centered(fb, f, 24, x + 32, 142, name[i], 0xffffff, 230);
     }
@@ -206,7 +217,7 @@ static void roundButtons(uint32_t *fb, FT_Face f, int focus, const char *hen) {
 static void draw(uint32_t *fb, FT_Face f, const std::vector<Game> &games, const std::vector<int> &counts, const std::string &folder,
                  int sel, float pos, const uint32_t *base, const std::string &status, int focus, int tab,
                  const std::set<std::string> &running, const char *hen, int fade,
-                 const std::string &card1, const std::string &card2, int percent) {
+                 const std::string &card1, const std::string &card2, int percent, float dash = 0) {
     memcpy(fb, base, W * H * 4);
     roundButtons(fb, f, focus, hen);
     if (folder.empty()) {
@@ -237,8 +248,9 @@ static void draw(uint32_t *fb, FT_Face f, const std::vector<Game> &games, const 
         text(fb, f, 30, x, 782, folder.empty() ? tr("Create a folder", "Создать папку") : tr("Choose games and apps", "Выбрать игры и приложения"), 0xffffff, 200);
         return;
     }
-    if (!fade) return; // hidden while scrolling: nothing to draw
-    auto a = [fade](int v) { return v * fade / 255; }; // the whole lower block fades in
+    int shown = dash < 0.5f ? (int)(fade * (1 - dash * 2)) : 0; // gives way to the widgets
+    if (!shown) return; // hidden while scrolling: nothing to draw
+    auto a = [shown](int v) { return v * shown / 255; }; // the whole lower block fades in
     bool dir = counts[sel] >= 0, open = running.count(games[sel].id), play = focus == 0 || focus == 8;
     text(fb, f, 72, 96, 690, clip(games[sel].name, 44), 0xffffff, a(255));
     std::string sub = dir ? std::string(tr("Folder. Items: ", "Папка. Элементов: ")) + std::to_string(counts[sel]) : games[sel].id;
@@ -250,17 +262,33 @@ static void draw(uint32_t *fb, FT_Face f, const std::vector<Game> &games, const 
     rrect(fb, 396, 800, 80, 80, 40, 0xffffff, a(focus == 1 ? 255 : 60));
     text(fb, f, 36, 421, 849, "...", focus == 1 ? 0x10131c : 0xffffff, a(255));
     if (dir) return;
-    for (int i = 0; i < 2; i++) { // activity cards under Play
-        int x = 96 + i * 444;
-        bool on = focus == 9 + i;
+    { // information card
+        bool on = focus == 9;
         uint32_t ink = on ? 0x10131c : 0xffffff;
-        rrect(fb, x, 915, 420, 130, 24, on ? 0xffffff : 0x000000, a(on ? 255 : 130));
-        text(fb, f, 30, x + 28, 958, i ? tr("Trophies", "Трофеи") : tr("Information", "Сведения"), ink, a(255));
-        text(fb, f, 24, x + 28, 1000, i ? card2 : card1, ink, a(190));
-        if (i && percent >= 0) {
-            rrect(fb, x + 28, 1018, 364, 8, 4, 0x808898, a(160));
-            rrect(fb, x + 28, 1018, percent < 3 ? 8 : 364 * percent / 100, 8, 4, 0x2ecc71, a(255));
-        }
+        rrect(fb, 96, 915, 420, 140, 24, on ? 0xffffff : 0x000000, a(on ? 255 : 130));
+        text(fb, f, 30, 124, 962, tr("Information", "Сведения"), ink, a(255));
+        text(fb, f, 24, 124, 1012, card1, ink, a(190));
     }
+    bool on = focus == 10;
+    uint32_t ink = on ? 0x10131c : 0xffffff;
+    const TrophyCard &t = trophyCard;
+    rrect(fb, 540, 915, 1000, 140, 24, on ? 0xffffff : 0x000000, a(on ? 255 : 130));
+    if (card2.empty() || percent < 0 || !t.cup) { // still loading, or the game has no trophies
+        text(fb, f, 30, 568, 962, tr("Trophies", "Трофеи"), ink, a(255));
+        text(fb, f, 24, 568, 1012, card2.empty() ? std::string(tr("Loading...", "Загрузка...")) : card2, ink, a(190));
+        return;
+    }
+    t.cup(fb, t.grade, 556, 931, 108, a(t.grade ? 255 : 110)); // large cup of the latest trophy
+    int x = text(fb, f, 30, 684, 956, tr("Trophies", "Трофеи"), ink, a(255));
+    text(fb, f, 24, x + 24, 955, card2 + "   " + std::to_string(percent) + "%", ink, a(180));
+    text(fb, f, 28, 684, 998, t.name.empty() ? std::string(tr("Nothing earned yet", "Пока ничего не получено")) : clip(t.name, 30), ink, a(255));
+    text(fb, f, 22, 684, 1028, t.when, ink, a(170));
+    for (int k = 1; k < 5; k++) { // earned of each kind
+        int cx = 1218 + (k - 1) * 78;
+        t.cup(fb, k, cx - 28, 931, 56, a(255));
+        centered(fb, f, 26, cx, 1018, std::to_string(t.got[k]), ink, a(255));
+    }
+    rrect(fb, 684, 1040, 828, 7, 3, 0x808898, a(130));
+    if (percent) rrect(fb, 684, 1040, percent < 2 ? 10 : 828 * percent / 100, 7, 3, 0x2ecc71, a(255));
 }
 }

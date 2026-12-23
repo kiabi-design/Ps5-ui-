@@ -4,6 +4,7 @@
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/uio.h>
@@ -114,7 +115,13 @@ static bool installDaemon() {
            copy("/system/vsh/app/NPXS21007/sce_sys/param.sfo", dst + "sce_sys/param.sfo");
 }
 static const char *setRedirect(bool on) {
-    if (!on) { unlink(FLAG); return tr("Main menu is not pinned", "Главное меню не зафиксировано"); }
+    if (!on) {
+        int off = open(PIN_OFF, O_WRONLY | O_CREAT, 0777); // remember the choice
+        if (off >= 0) close(off);
+        unlink(FLAG);
+        return tr("Main menu is not pinned", "Главное меню не зафиксировано");
+    }
+    unlink(PIN_OFF);
     if (!installDaemon()) return tr("Could not pin the main menu", "Не удалось зафиксировать главное меню");
     int f = open(FLAG, O_WRONLY | O_CREAT, 0777);
     if (f < 0) return tr("Could not write settings", "Не удалось записать настройки");
@@ -125,4 +132,44 @@ static const char *setRedirect(bool on) {
         return tr("The main menu pin did not start", "Фиксация главного меню не запустилась");
     }
     return tr("Main menu pinned: the PS button opens Orbita", "Главное меню зафиксировано: кнопка PS открывает Орбиту");
+}
+static bool sameFile(const std::string &a, const std::string &b) {
+    FILE *x = fopen(a.c_str(), "rb"), *y = fopen(b.c_str(), "rb");
+    bool same = x && y;
+    char p[4096], q[4096];
+    while (same) {
+        size_t n = fread(p, 1, sizeof(p), x), m = fread(q, 1, sizeof(q), y);
+        same = n == m && !memcmp(p, q, n);
+        if (!n) break;
+    }
+    if (x) fclose(x);
+    if (y) fclose(y);
+    return same;
+}
+static bool daemonAlive() {
+    FILE *f = fopen(BEAT, "r");
+    long long t = 0;
+    if (f) {
+        if (fscanf(f, "%lld", &t) != 1) t = 0;
+        fclose(f);
+    }
+    return t && llabs((long long)time(0) - t) < 10;
+}
+// pinned unless the user switched it off; restarts a dead or outdated daemon
+static void ensurePin() {
+    if (access(PIN_OFF, F_OK) == 0) return;
+    bool current = sameFile("/mnt/sandbox/pfsmnt/" APP_ID "-app0/daemon/daemon.self", "/system/vsh/app/" DAEMON_ID "/eboot.bin");
+    if (current && access(FLAG, F_OK) == 0 && daemonAlive()) return;
+    unlink(FLAG); // a daemon that is still running leaves when the flag is gone
+    unlink(BEAT);
+    sceKernelUsleep(1200000);
+    if (!current) { // first start or a new version: install it
+        const char *result = setRedirect(true);
+        if (access(FLAG, F_OK) != 0) notify(result);
+        return;
+    }
+    int f = open(FLAG, O_WRONLY | O_CREAT, 0777);
+    if (f >= 0) close(f);
+    int r = launch(DAEMON_ID);
+    if (r < 0 && (unsigned)r != 0x8094000c) notify(tr("Daemon start error", "Ошибка запуска службы"), r);
 }

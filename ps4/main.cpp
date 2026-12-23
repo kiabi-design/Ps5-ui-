@@ -107,11 +107,9 @@ int main() {
     bool picking = false;     // folder contents screen
     std::set<std::string> chosen;
     int pickFolder = -1, pickRow = 0, pickTop = 0;
-    if (redirect) {
-        int r = launch(DAEMON_ID);
-        if (r < 0 && (unsigned)r != 0x8094000c) notify(tr("Daemon start error", "Ошибка запуска службы"), r);
-    } // the daemon does not survive a reboot
-
+    if (root) ensurePin(); // on by default; the daemon does not survive a reboot
+    redirect = root && access(FLAG, F_OK) == 0;
+    time_t clockSeen = ::time(0), pinAt = 0; // to notice rest mode
     static uint32_t fb[ui::W * ui::H];
     static uint32_t base[ui::W * ui::H];
     static Wallpaper wall;
@@ -163,6 +161,13 @@ int main() {
         last = time;
         if (dt > 0.05f) dt = 0.05f;
         if (readClock(ui::clockTime, ui::clockDate)) dirty = 2;
+        time_t seconds = ::time(0);
+        if (seconds - clockSeen > 5) pinAt = seconds + 8; // just woke up: give the daemon time to recover
+        clockSeen = seconds;
+        if (pinAt && seconds >= pinAt) {
+            pinAt = 0;
+            if (root) ensurePin(), redirect = access(FLAG, F_OK) == 0, clockSeen = ::time(0), dirty = 2;
+        }
         OrbisPadData d = {};
         if (scePadReadState(pad, &d) == 0) {
             // left stick works like the d-pad (dominant direction only)

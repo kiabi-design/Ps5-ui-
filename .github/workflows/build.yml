@@ -1,16 +1,21 @@
 name: Build PS4 PKG
-on: [push, workflow_dispatch]
+on:
+  release:
+    types: [published]
+  push:
+    branches: ['**']
+  workflow_dispatch:
+permissions:
+  contents: write # to attach the PKG to the release
 jobs:
   build:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - name: Unpack the archive if it was uploaded as a zip
-        run: if [ -f itemzflow-ps5.zip ]; then unzip -o -q itemzflow-ps5.zip -x '.github/*'; fi
       - name: Install tools
         run: |
           sudo apt-get update
-          sudo apt-get install -y clang lld unzip
+          sudo apt-get install -y clang lld
           echo "deb http://security.ubuntu.com/ubuntu focal-security main" | sudo tee /etc/apt/sources.list.d/focal.list
           sudo apt-get update
           sudo apt-get install -y libssl1.1
@@ -19,9 +24,24 @@ jobs:
           curl -fsSL -o /tmp/oo.tgz https://github.com/OpenOrbis/OpenOrbis-PS4-Toolchain/releases/download/v0.5.4/toolchain-llvm-18.tar.gz
           mkdir sdk && tar xzf /tmp/oo.tgz -C sdk
       - name: Build PKG
-        run: OO_PS4_TOOLCHAIN="$PWD/sdk/OpenOrbis/PS4Toolchain" bash ps4/build.sh
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # an ordinary push has no tag of its own: use the latest release's, if there is one
+          if [ -z "$TAG" ]; then
+            TAG=$(gh release view --json tagName -q .tagName 2>/dev/null || true)
+            [[ "$TAG" =~ ^[vV]?[0-9]{1,2}\.[0-9]{1,2}$ ]] || TAG=""
+          fi
+          APP_VERSION="$TAG" OO_PS4_TOOLCHAIN="$PWD/sdk/OpenOrbis/PS4Toolchain" bash ps4/build.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: itemzflow-pkg
-          path: ps4/build/*.pkg
+          name: orbita-pkg
+          path: ps4/build/Orbita-*.pkg
           if-no-files-found: error
+      - name: Attach the PKG to the release
+        if: github.event_name == 'release'
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" ps4/build/Orbita-*.pkg --clobber

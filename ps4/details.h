@@ -5,9 +5,10 @@
 #include <atomic>
 #include <sqlite3.h>
 #include <pthread.h>
-#include "games.h"
+#include "art.h"
+#include "clock.h"
 
-struct Trophy { std::string name, text; int grade; bool unlocked; };
+struct Trophy { std::string name, text; int grade; bool unlocked; std::string when; };
 struct Details {
     std::vector<std::pair<std::string, std::string>> info;
     std::vector<Trophy> trophies;
@@ -53,7 +54,23 @@ static sqlite3 *openTrophyDb(int user) {
         return sqlite3_close(db), nullptr;
     return db;
 }
-// same tables and columns as Apollo Save Tool reads
+// same tables and columns as Apollo Save Tool reads; the callback gets every trophy of one set (or of all, set < 0)
+template <class F> static void readTrophies(sqlite3 *db, int set, F add) {
+    sqlite3_stmt *s = 0;
+    char q[224];
+    bool dated = false;
+    for (const char *column : {"time_unlocked", "''"}) { // an older table without the date still lists
+        snprintf(q, sizeof(q), "SELECT title_id, title, description, grade, unlocked, %s FROM tbl_trophy_flag "
+                               "WHERE grade BETWEEN 1 AND 4 AND (%d < 0 OR title_id = %d)", column, set, set);
+        if ((dated = sqlite3_prepare_v2(db, q, -1, &s, 0) == SQLITE_OK)) break;
+    }
+    while (dated && sqlite3_step(s) == SQLITE_ROW) {
+        bool unlocked = sqlite3_column_int(s, 4) != 0;
+        std::string raw = unlocked ? column(s, 5) : "";
+        add(sqlite3_column_int(s, 0), Trophy{column(s, 1), column(s, 2), sqlite3_column_int(s, 3), unlocked, localStamp(raw)}, raw);
+    }
+    sqlite3_finalize(s);
+}
 static void loadTrophies(Details &d, const ui::Game &g, int user) {
     sqlite3 *db = openTrophyDb(user);
     sqlite3_stmt *s = 0;
@@ -65,13 +82,7 @@ static void loadTrophies(Details &d, const ui::Game &g, int user) {
                 if (np.empty() ? !strcasecmp(column(s, 2).c_str(), g.name.c_str()) : !column(s, 1).compare(0, 12, np))
                     set = sqlite3_column_int(s, 0);
         sqlite3_finalize(s);
-        s = 0;
-        char q[160];
-        snprintf(q, sizeof(q), "SELECT title, description, grade, unlocked FROM tbl_trophy_flag WHERE title_id = %d", set);
-        if (set >= 0 && sqlite3_prepare_v2(db, q, -1, &s, 0) == SQLITE_OK)
-            while (sqlite3_step(s) == SQLITE_ROW)
-                d.trophies.push_back({column(s, 0), column(s, 1), sqlite3_column_int(s, 2), sqlite3_column_int(s, 3) != 0});
-        sqlite3_finalize(s);
+        if (set >= 0) readTrophies(db, set, [&](int, const Trophy &t, const std::string &) { d.trophies.push_back(t); });
     }
     sqlite3_close(db);
 }
@@ -91,45 +102,45 @@ static Details loadDetails(const ui::Game &g, int user) {
     pthread_mutex_unlock(&trophyLock);
     return d;
 }
-const int TROPHY_ROWS = 7;
-// trophies == false: information about the app; true: its trophies
-static void drawDetails(uint32_t *fb, FT_Face f, const uint32_t *base, const ui::Game &g, const Details &d, int scroll, bool trophies) {
+// mode 1: information only, mode 2: trophies only
+static void drawDetails(uint32_t *fb, FT_Face f, const uint32_t *base, const ui::Game &g, const Details &d, int scroll, int mode) {
     using namespace ui;
     memcpy(fb, base, W * H * 4);
     rrect(fb, 96, 80, 220, 220, 32, 0x46557a, 255, g.icon);
     text(fb, f, 60, 352, 180, clip(g.name, 48), 0xffffff, 255);
     text(fb, f, 28, 354, 232, g.id, 0xffffff, 160);
-    if (!trophies) {
-        rrect(fb, 96, 340, 1728, 540, 28, 0x000000, 130);
-        for (int i = 0; i < (int)d.info.size(); i++) {
-            int x = i < 3 ? 144 : 984, y = 340 + (i % 3) * 165;
-            text(fb, f, 26, x, y + 75, d.info[i].first, 0xffffff, 140);
-            text(fb, f, i == 5 ? 28 : 40, x, y + 128, d.info[i].second, 0xffffff, 255);
+    rrect(fb, 96, 340, 1728, 660, 28, 0x000000, 130);
+    if (mode == 1) {
+        for (int i = 0; i < (int)d.info.size(); i++) { // two columns
+            int x = 144 + i / 3 * 800, y = 420 + i % 3 * 190;
+            text(fb, f, 26, x, y, d.info[i].first, 0xffffff, 140);
+            text(fb, f, i == 5 ? 28 : 40, x, y + 54, d.info[i].second, 0xffffff, 255);
         }
         return;
     }
-    rrect(fb, 96, 320, 1728, 724, 28, 0x000000, 130);
-    const uint32_t color[5] = {0x888888, 0xaecbfa, 0xf2c14e, 0xc8ccd4, 0xc57b46};
     int total = d.trophies.size(), done = 0, got[5] = {0};
     for (auto &t : d.trophies)
         if (t.unlocked) done++, got[t.grade > 0 && t.grade < 5 ? t.grade : 0]++;
-    if (!total) return (void)text(fb, f, 34, 144, 400, tr("No trophies found for this app", "Трофеи для этого приложения не найдены"), 0xffffff, 220);
+    if (!total) return (void)text(fb, f, 34, 140, 420, tr("No trophies found for this app", "Трофеи для этого приложения не найдены"), 0xffffff, 220);
     char head[96];
     snprintf(head, sizeof(head), "%s  %d / %d   %d%%", tr("Trophies", "Трофеи"), done, total, done * 100 / total);
-    text(fb, f, 36, 144, 380, head, 0xffffff, 255);
+    text(fb, f, 36, 140, 405, head, 0xffffff, 255);
     for (int i = 1; i < 5; i++) {
-        rrect(fb, 1400 + (i - 1) * 100, 352, 32, 32, 16, color[i], 255);
-        text(fb, f, 28, 1440 + (i - 1) * 100, 378, std::to_string(got[i]), 0xffffff, 255);
+        art::draw(fb, i, 1394 + (i - 1) * 100, 368, 44, 255);
+        text(fb, f, 28, 1440 + (i - 1) * 100, 402, std::to_string(got[i]), 0xffffff, 255);
     }
-    rrect(fb, 144, 406, 1632, 8, 4, 0xffffff, 60);
-    if (done) rrect(fb, 144, 406, 1632 * done / total < 8 ? 8 : 1632 * done / total, 8, 4, 0xffffff, 255);
-    for (int i = 0; i < TROPHY_ROWS && scroll + i < total; i++) {
+    rrect(fb, 140, 432, 1640, 8, 4, 0xffffff, 60);
+    if (done) rrect(fb, 140, 432, 1640 * done / total < 8 ? 8 : 1640 * done / total, 8, 4, 0xffffff, 255);
+    for (int i = 0; i < 6 && scroll + i < total; i++) {
         const Trophy &t = d.trophies[scroll + i];
-        int y = 430 + i * 86, a = t.unlocked ? 255 : 120;
-        rrect(fb, 144, y + 10, 56, 56, 28, color[t.grade > 0 && t.grade < 5 ? t.grade : 0], a);
-        text(fb, f, 30, 228, y + 34, clip(t.name, 70), 0xffffff, a);
-        text(fb, f, 22, 228, y + 66, clip(t.text, 120), 0xffffff, a * 3 / 4);
-        if (t.unlocked) text(fb, f, 24, 1660, y + 34, tr("Earned", "Получен"), 0x2ecc71, 255);
+        int y = 462 + i * 86, a = t.unlocked ? 255 : 120;
+        art::draw(fb, t.grade, 136, y + 6, 68, t.unlocked ? 255 : 80);
+        text(fb, f, 30, 224, y + 34, clip(t.name, 80), 0xffffff, a);
+        text(fb, f, 22, 224, y + 66, clip(t.text, 100), 0xffffff, a * 3 / 4);
+        if (!t.unlocked) continue;
+        std::string got = tr("Earned", "Получен"), when = t.when.empty() ? tr("date unknown", "дата неизвестна") : t.when;
+        text(fb, f, 24, 1780 - width(f, 24, got), y + 34, got, 0x2ecc71, 255);
+        text(fb, f, 22, 1780 - width(f, 22, when), y + 66, when, 0xffffff, 180);
     }
 }
 static void cardText(const Details &d, std::string &info, std::string &trophies, int &percent) {

@@ -161,6 +161,9 @@ static void roundButton(uint32_t *fb, int kind, int x, int y, bool on, const uin
                 mask[kind][j * 64 + i] = hits * 255 / 16;
             }
     }
+    if (!on && !logo) // soft shadow keeps white icons visible on a light wallpaper
+        for (int j = 0; j < 62; j++)
+            for (int i = 0; i < 62; i++) put(fb, x + i + 2, y + j + 2, 0, mask[kind][j * 64 + i] / 2);
     for (int j = 0; j < 64; j++)
         for (int i = 0; i < 64; i++) {
             float px = i + 0.5f - 32, py = j + 0.5f - 32;
@@ -195,9 +198,9 @@ static std::string clockTime, clockDate; // top right corner
 static void roundButtons(uint32_t *fb, FT_Face f, int focus, const char *hen) {
     const char *name[3] = {hen, tr("Settings", "Настройки"), tr("Power", "Питание")};
     int clock = width(f, 42, clockTime), date = width(f, 24, clockDate);
-    int first = 1856 - (clock > date ? clock : date) - 36 - (2 * 84 + 64); // next to the clock
+    int right = 1856 - (clock > date ? clock : date) - 24; // the buttons stand next to the clock
     for (int i = 0; i < 3; i++) {
-        int x = first + i * 84;
+        int x = right - 64 - (2 - i) * 72;
         roundButton(fb, i, x, 48, focus == 4 + i, i ? 0 : logo);
         if (focus == 4 + i) centered(fb, f, 24, x + 32, 142, name[i], 0xffffff, 230);
     }
@@ -208,7 +211,7 @@ static void roundButtons(uint32_t *fb, FT_Face f, int focus, const char *hen) {
 static void draw(uint32_t *fb, FT_Face f, const std::vector<Game> &games, const std::vector<int> &counts, const std::string &folder,
                  int sel, float pos, const uint32_t *base, const std::string &status, int focus, int tab,
                  const std::set<std::string> &running, const char *hen, int fade,
-                 const std::string &card1, const std::string &card2, int percent, float dash) {
+                 const std::string &card1, const std::string &card2, int percent, float dash = 0) {
     memcpy(fb, base, W * H * 4);
     roundButtons(fb, f, focus, hen);
     if (folder.empty()) {
@@ -232,39 +235,37 @@ static void draw(uint32_t *fb, FT_Face f, const std::vector<Game> &games, const 
             rrect(fb, px + s - 25, 159, 26, 26, 13, 0x2ecc71, 255);
         }
     }
-    text(fb, f, 30, 96, 470, status, 0xffffff, (int)(230 * (1 - dash)));
+    text(fb, f, 30, 96, 470, status, 0xffffff, 230);
     if (games.empty()) {
         text(fb, f, 48, 96, 690, folder.empty() ? tr("Nothing here", "Здесь пусто") : tr("The folder is empty", "Папка пуста"), 0xffffff, 255);
         int x = icon(fb, f, 5, 96, 750);
         text(fb, f, 30, x, 782, folder.empty() ? tr("Create a folder", "Создать папку") : tr("Choose games and apps", "Выбрать игры и приложения"), 0xffffff, 200);
         return;
     }
-    // on the way to the screen below, the title and buttons sink and vanish
-    float left = 1 - dash * 1.8f;
-    if (!fade || left <= 0) return; // hidden while scrolling: nothing to draw
-    int seen = (int)(fade * left), drop = (int)(dash * 160);
-    auto a = [seen](int v) { return v * seen / 255; }; // the whole lower block fades in
+    int shown = dash < 0.5f ? (int)(fade * (1 - dash * 2)) : 0; // gives way to the widgets
+    if (!shown) return; // hidden while scrolling: nothing to draw
+    auto a = [shown](int v) { return v * shown / 255; }; // the whole lower block fades in
     bool dir = counts[sel] >= 0, open = running.count(games[sel].id), play = focus == 0 || focus == 8;
-    text(fb, f, 72, 96, 690 + drop, clip(games[sel].name, 44), 0xffffff, a(255));
+    text(fb, f, 72, 96, 690, clip(games[sel].name, 44), 0xffffff, a(255));
     std::string sub = dir ? std::string(tr("Folder. Items: ", "Папка. Элементов: ")) + std::to_string(counts[sel]) : games[sel].id;
-    int end = text(fb, f, 30, 100, 748 + drop, sub, 0xffffff, a(150));
-    if (open) text(fb, f, 30, end + 40, 748 + drop, tr("Running now", "Запущено"), 0x2ecc71, a(255));
-    rrect(fb, 96, 800 + drop, 280, 80, 40, 0xffffff, a(play ? 255 : 60));
+    int end = text(fb, f, 30, 100, 748, sub, 0xffffff, a(150));
+    if (open) text(fb, f, 30, end + 40, 748, tr("Running now", "Запущено"), 0x2ecc71, a(255));
+    rrect(fb, 96, 800, 280, 80, 40, 0xffffff, a(play ? 255 : 60));
     const char *label = dir ? tr("Open", "Открыть") : open ? tr("Resume", "Вернуться") : tab ? tr("Open", "Открыть") : tr("Play", "Играть");
-    centered(fb, f, 36, 236, 853 + drop, label, play ? 0x10131c : 0xffffff, a(255));
-    rrect(fb, 396, 800 + drop, 80, 80, 40, 0xffffff, a(focus == 1 ? 255 : 60));
-    text(fb, f, 36, 421, 849 + drop, "...", focus == 1 ? 0x10131c : 0xffffff, a(255));
+    centered(fb, f, 36, 236, 853, label, play ? 0x10131c : 0xffffff, a(255));
+    rrect(fb, 396, 800, 80, 80, 40, 0xffffff, a(focus == 1 ? 255 : 60));
+    text(fb, f, 36, 421, 849, "...", focus == 1 ? 0x10131c : 0xffffff, a(255));
     if (dir) return;
     for (int i = 0; i < 2; i++) { // activity cards under Play
         int x = 96 + i * 444;
         bool on = focus == 9 + i;
         uint32_t ink = on ? 0x10131c : 0xffffff;
-        rrect(fb, x, 915 + drop, 420, 130, 24, on ? 0xffffff : 0x000000, a(on ? 255 : 130));
-        text(fb, f, 30, x + 28, 958 + drop, i ? tr("Trophies", "Трофеи") : tr("Information", "Сведения"), ink, a(255));
-        text(fb, f, 24, x + 28, 1000 + drop, i ? card2 : card1, ink, a(190));
+        rrect(fb, x, 915, 420, 130, 24, on ? 0xffffff : 0x000000, a(on ? 255 : 130));
+        text(fb, f, 30, x + 28, 958, i ? tr("Trophies", "Трофеи") : tr("Information", "Сведения"), ink, a(255));
+        text(fb, f, 24, x + 28, 1000, i ? card2 : card1, ink, a(190));
         if (i && percent >= 0) {
-            rrect(fb, x + 28, 1018 + drop, 364, 8, 4, 0x808898, a(160));
-            rrect(fb, x + 28, 1018 + drop, percent < 3 ? 8 : 364 * percent / 100, 8, 4, 0x2ecc71, a(255));
+            rrect(fb, x + 28, 1018, 364, 8, 4, 0x808898, a(160));
+            rrect(fb, x + 28, 1018, percent < 3 ? 8 : 364 * percent / 100, 8, 4, 0x2ecc71, a(255));
         }
     }
 }

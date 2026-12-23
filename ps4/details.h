@@ -91,43 +91,45 @@ static Details loadDetails(const ui::Game &g, int user) {
     pthread_mutex_unlock(&trophyLock);
     return d;
 }
-// mode 1: information only, mode 2: trophies only
-static void drawDetails(uint32_t *fb, FT_Face f, const uint32_t *base, const ui::Game &g, const Details &d, int scroll, int mode) {
+const int TROPHY_ROWS = 7;
+// trophies == false: information about the app; true: its trophies
+static void drawDetails(uint32_t *fb, FT_Face f, const uint32_t *base, const ui::Game &g, const Details &d, int scroll, bool trophies) {
     using namespace ui;
     memcpy(fb, base, W * H * 4);
     rrect(fb, 96, 80, 220, 220, 32, 0x46557a, 255, g.icon);
     text(fb, f, 60, 352, 180, clip(g.name, 48), 0xffffff, 255);
     text(fb, f, 28, 354, 232, g.id, 0xffffff, 160);
-    rrect(fb, 96, 340, 1728, 660, 28, 0x000000, 130);
-    if (mode == 1) {
-        for (int i = 0; i < (int)d.info.size(); i++) { // two columns
-            int x = 144 + i / 3 * 800, y = 420 + i % 3 * 190;
-            text(fb, f, 26, x, y, d.info[i].first, 0xffffff, 140);
-            text(fb, f, i == 5 ? 28 : 40, x, y + 54, d.info[i].second, 0xffffff, 255);
+    if (!trophies) {
+        rrect(fb, 96, 340, 1728, 540, 28, 0x000000, 130);
+        for (int i = 0; i < (int)d.info.size(); i++) {
+            int x = i < 3 ? 144 : 984, y = 340 + (i % 3) * 165;
+            text(fb, f, 26, x, y + 75, d.info[i].first, 0xffffff, 140);
+            text(fb, f, i == 5 ? 28 : 40, x, y + 128, d.info[i].second, 0xffffff, 255);
         }
         return;
     }
+    rrect(fb, 96, 320, 1728, 724, 28, 0x000000, 130);
     const uint32_t color[5] = {0x888888, 0xaecbfa, 0xf2c14e, 0xc8ccd4, 0xc57b46};
     int total = d.trophies.size(), done = 0, got[5] = {0};
     for (auto &t : d.trophies)
         if (t.unlocked) done++, got[t.grade > 0 && t.grade < 5 ? t.grade : 0]++;
-    if (!total) return (void)text(fb, f, 34, 140, 420, tr("No trophies found for this app", "Трофеи для этого приложения не найдены"), 0xffffff, 220);
+    if (!total) return (void)text(fb, f, 34, 144, 400, tr("No trophies found for this app", "Трофеи для этого приложения не найдены"), 0xffffff, 220);
     char head[96];
     snprintf(head, sizeof(head), "%s  %d / %d   %d%%", tr("Trophies", "Трофеи"), done, total, done * 100 / total);
-    text(fb, f, 36, 140, 405, head, 0xffffff, 255);
+    text(fb, f, 36, 144, 380, head, 0xffffff, 255);
     for (int i = 1; i < 5; i++) {
-        rrect(fb, 1400 + (i - 1) * 100, 376, 32, 32, 16, color[i], 255);
-        text(fb, f, 28, 1440 + (i - 1) * 100, 402, std::to_string(got[i]), 0xffffff, 255);
+        rrect(fb, 1400 + (i - 1) * 100, 352, 32, 32, 16, color[i], 255);
+        text(fb, f, 28, 1440 + (i - 1) * 100, 378, std::to_string(got[i]), 0xffffff, 255);
     }
-    rrect(fb, 140, 432, 1640, 8, 4, 0xffffff, 60);
-    if (done) rrect(fb, 140, 432, 1640 * done / total < 8 ? 8 : 1640 * done / total, 8, 4, 0xffffff, 255);
-    for (int i = 0; i < 6 && scroll + i < total; i++) {
+    rrect(fb, 144, 406, 1632, 8, 4, 0xffffff, 60);
+    if (done) rrect(fb, 144, 406, 1632 * done / total < 8 ? 8 : 1632 * done / total, 8, 4, 0xffffff, 255);
+    for (int i = 0; i < TROPHY_ROWS && scroll + i < total; i++) {
         const Trophy &t = d.trophies[scroll + i];
-        int y = 462 + i * 86, a = t.unlocked ? 255 : 120;
-        rrect(fb, 140, y + 10, 56, 56, 28, color[t.grade > 0 && t.grade < 5 ? t.grade : 0], a);
-        text(fb, f, 30, 224, y + 34, clip(t.name, 80), 0xffffff, a);
-        text(fb, f, 22, 224, y + 66, clip(t.text, 120), 0xffffff, a * 3 / 4);
-        if (t.unlocked) text(fb, f, 24, 1650, y + 34, tr("Earned", "Получен"), 0x2ecc71, 255);
+        int y = 430 + i * 86, a = t.unlocked ? 255 : 120;
+        rrect(fb, 144, y + 10, 56, 56, 28, color[t.grade > 0 && t.grade < 5 ? t.grade : 0], a);
+        text(fb, f, 30, 228, y + 34, clip(t.name, 70), 0xffffff, a);
+        text(fb, f, 22, 228, y + 66, clip(t.text, 120), 0xffffff, a * 3 / 4);
+        if (t.unlocked) text(fb, f, 24, 1660, y + 34, tr("Earned", "Получен"), 0x2ecc71, 255);
     }
 }
 static void cardText(const Details &d, std::string &info, std::string &trophies, int &percent) {

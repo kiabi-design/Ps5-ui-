@@ -12,6 +12,8 @@ struct Trophy { std::string name, text; int grade; bool unlocked; std::string wh
 struct Details {
     std::vector<std::pair<std::string, std::string>> info;
     std::vector<Trophy> trophies;
+    int last = -1;       // index of the trophy earned last
+    std::string lastRaw; // its UTC time
 };
 static uint64_t fileSize(const std::string &path) { // lseek: the SDK's struct stat does not match the PS4 kernel
     int f = open(path.c_str(), O_RDONLY);
@@ -82,7 +84,10 @@ static void loadTrophies(Details &d, const ui::Game &g, int user) {
                 if (np.empty() ? !strcasecmp(column(s, 2).c_str(), g.name.c_str()) : !column(s, 1).compare(0, 12, np))
                     set = sqlite3_column_int(s, 0);
         sqlite3_finalize(s);
-        if (set >= 0) readTrophies(db, set, [&](int, const Trophy &t, const std::string &) { d.trophies.push_back(t); });
+        if (set >= 0) readTrophies(db, set, [&](int, const Trophy &t, const std::string &raw) {
+            if (t.unlocked && (d.last < 0 || raw > d.lastRaw)) d.last = d.trophies.size(), d.lastRaw = raw;
+            d.trophies.push_back(t);
+        });
     }
     sqlite3_close(db);
 }
@@ -146,7 +151,16 @@ static void drawDetails(uint32_t *fb, FT_Face f, const uint32_t *base, const ui:
 static void cardText(const Details &d, std::string &info, std::string &trophies, int &percent) {
     info = tr("Version ", "Версия ") + d.info[1].second + "   " + d.info[2].second;
     int total = d.trophies.size(), done = 0;
-    for (auto &t : d.trophies) done += t.unlocked;
+    ui::TrophyCard &card = ui::trophyCard;
+    card = ui::TrophyCard();
+    card.cup = art::draw;
+    for (auto &t : d.trophies)
+        if (t.unlocked) done++, card.got[t.grade > 0 && t.grade < 5 ? t.grade : 0]++;
+    if (d.last >= 0) {
+        const Trophy &t = d.trophies[d.last];
+        card.name = t.name, card.grade = t.grade;
+        card.when = t.when.empty() ? tr("date unknown", "дата неизвестна") : std::string(tr("Earned ", "Получен ")) + t.when;
+    }
     percent = total ? done * 100 / total : -1;
     trophies = total ? std::to_string(done) + " / " + std::to_string(total) + tr(" earned", " получено") : tr("No trophies", "Нет трофеев");
 }

@@ -113,6 +113,7 @@ int main() {
     if (root) ensurePin(); // on by default; the daemon does not survive a reboot
     redirect = root && access(FLAG, F_OK) == 0;
     time_t clockSeen = ::time(0), pinAt = 0; // to notice rest mode
+    unlink(GO_HOME);                         // left over from before
     static uint32_t fb[ui::W * ui::H];
     static uint32_t base[ui::W * ui::H];
     static Wallpaper wall;
@@ -170,6 +171,14 @@ int main() {
         if (pinAt && seconds >= pinAt) {
             pinAt = 0;
             if (root) ensurePin(), redirect = access(FLAG, F_OK) == 0, clockSeen = ::time(0), dirty = 2;
+        }
+        if (root && access(GO_HOME, F_OK) == 0) { // PS pressed here: back to the first title
+            unlink(GO_HOME);
+            page = 0, item = -1, picking = patching = false, status = "";
+            if (opened >= 0) opened = -1, rebuild("");
+            focus = 0, sel = 0, dirty = 2;
+            for (int i = 0; i < (int)games.size(); i++)
+                if (counts[i] < 0) { sel = i; break; } // folders stand before the titles
         }
         OrbisPadData d = {};
         if (scePadReadState(pad, &d) == 0) {

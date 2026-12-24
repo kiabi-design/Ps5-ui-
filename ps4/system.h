@@ -13,6 +13,7 @@ static std::vector<std::string> history; // this app's own notifications
 #define APP_ID "IFPS00001"
 #define DAEMON_ID "IFPS00002"
 #define FLAG "/user/data/ifps5_redirect"
+#define GO_HOME "/user/data/ifps5_home"      // PS was pressed while the app was in front
 #define PIN_OFF "/user/data/ifps5_redirect_off" // the user switched the pin off
 #define BEAT "/user/data/ifps5_alive"           // the daemon writes the time here while it reads the pad
 

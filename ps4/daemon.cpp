@@ -43,10 +43,18 @@ int main() {
             }
             bool now = d.buttons & 0x10000; // PS button
             // at once; if refused we were probably in front, so retry after the home screen appears
-            if (now && !was && launch(APP_ID) < 0) again = true;
+            if (now && !was && launch(APP_ID) < 0) {
+                again = true;
+                FILE *f = fopen(GO_HOME, "w"); // tells the app to go back to the first title
+                if (f) fclose(f);
+            }
             if (again && !now) {
-                sceKernelUsleep(700000);
-                launch(APP_ID);
+                // try early and often so the PS4 menu is on screen as briefly as possible;
+                // the last try is at 0.7 s, the delay that is known to work
+                for (int ms : {60, 60, 80, 100, 150, 250}) {
+                    sceKernelUsleep(ms * 1000);
+                    launch(APP_ID);
+                }
                 again = false;
             }
             was = now;

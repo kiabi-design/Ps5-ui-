@@ -8,6 +8,7 @@
 #include "details.h"
 #include "dash.h"
 #include "sfx.h"
+#include "theme.h"
 #include "folders.h"
 #include "patches.h"
 #include "hen.h"
@@ -23,7 +24,7 @@ static void die(const char *msg) {
 
 // menu actions
 enum Act { CANCEL, CLOSE_APP, INFO, RENAME, DELETE, DELETE_YES, NEW_FOLDER, PICK, RENAME_FOLDER, DELETE_FOLDER, DELETE_FOLDER_YES,
-           TAKE_OUT, PATCHES, REDIRECT, PS4_SETTINGS, REST, OFF, RESTART, SOUND };
+           TAKE_OUT, PATCHES, REDIRECT, PS4_SETTINGS, REST, OFF, RESTART, SOUND, THEMES };
 typedef std::vector<std::pair<std::string, Act>> Menu;
 
 static bool isFolder(const std::string &id) { return !id.compare(0, 2, "F:"); }
@@ -118,6 +119,8 @@ int main() {
     static uint32_t base[ui::W * ui::H];
     static Wallpaper wall;
     std::string loaded; // id of the wallpaper on screen
+    static Gallery gallery;
+    if (root) useTheme(THEME_FILE);
     ui::compose(base, 0);
     int sel = 0, frame = 0, dirty = 2;
     float pos = 0, speed = 0;
@@ -194,11 +197,12 @@ int main() {
             // holding left/right keeps scrolling until the end of the row
             static uint64_t repeat = 0;
             unsigned arrows = picking || patching || page ? ORBIS_PAD_BUTTON_UP | ORBIS_PAD_BUTTON_DOWN : ORBIS_PAD_BUTTON_LEFT | ORBIS_PAD_BUTTON_RIGHT;
+            if (page == 5) arrows = ORBIS_PAD_BUTTON_UP | ORBIS_PAD_BUTTON_DOWN | ORBIS_PAD_BUTTON_LEFT | ORBIS_PAD_BUTTON_RIGHT;
             unsigned held = d.buttons & arrows;
             if (down & held) repeat = sceKernelGetProcessTime() + 350000;
             else if (held && sceKernelGetProcessTime() >= repeat) down |= held, repeat = sceKernelGetProcessTime() + 100000;
             const unsigned pressed = down;
-            auto where = [&] { return std::vector<int>{focus, sel, tab, scroll, pickRow, patchRow, libRow}; };
+            auto where = [&] { return std::vector<int>{focus, sel, tab, scroll, pickRow, patchRow, libRow, gallery.row}; };
             const std::vector<int> wasAt = where();
             const int wasItem = item, wasFocus = focus, wasFolder = opened;
             const int wasScreen = picking || patching ? 1 : page == 4 ? 2 : page ? 1 : 0; // depth
@@ -238,6 +242,24 @@ int main() {
                     dirty = 2;
                 }
                 if (down & ORBIS_PAD_BUTTON_CIRCLE) patching = false, dirty = 2;
+                down = 0;
+            }
+            if (page == 5) { // theme pictures
+                int at = gallery.row;
+                if (down & ORBIS_PAD_BUTTON_LEFT) gallery.move(-1);
+                if (down & ORBIS_PAD_BUTTON_RIGHT) gallery.move(1);
+                if (down & ORBIS_PAD_BUTTON_UP) gallery.move(-4);
+                if (down & ORBIS_PAD_BUTTON_DOWN) gallery.move(4);
+                if (at != gallery.row) dirty = 2;
+                if (down & ORBIS_PAD_BUTTON_CROSS) {
+                    while (wall.state == 1) sceKernelUsleep(5000); // it may be reading the old theme
+                    if (setTheme(gallery.files[gallery.row])) {
+                        page = 0, focus = 0, wall.state = 0, loaded = "";
+                        ui::compose(base, 0);
+                    } else notify(tr("This picture cannot be opened", "Не удалось открыть картинку"));
+                    dirty = 2;
+                }
+                if (down & ORBIS_PAD_BUTTON_CIRCLE) page = 0, dirty = 2;
                 down = 0;
             }
             if (page == 3) { // every game with trophies
@@ -282,6 +304,7 @@ int main() {
                     else if (pick == OFF) power(POWER_OFF);
                     else if (pick == RESTART) power(POWER_RESTART);
                     else if (pick == PS4_SETTINGS) openSettings(user);
+                    else if (pick == THEMES) gallery.open(), page = 5;
                     else if (pick == SOUND) {
                         sfx::setEnabled(!sfx::enabled);
                         rows[1].first = sfx::enabled ? tr("Sounds: On", "Звуки: вкл") : tr("Sounds: Off", "Звуки: выкл");
@@ -418,6 +441,7 @@ int main() {
                 rows = {{redirect ? tr("Pin main menu: On", "Зафиксировать главное меню: вкл")
                           : tr("Pin main menu: Off", "Зафиксировать главное меню: выкл"), REDIRECT},
                         {sfx::enabled ? tr("Sounds: On", "Звуки: вкл") : tr("Sounds: Off", "Звуки: выкл"), SOUND},
+                        {tr("Theme", "Тема"), THEMES},
                         {tr("PS4 settings", "Настройки PS4"), PS4_SETTINGS},
                         {std::string(tr("Orbita ", "Орбита ")) + APP_VERSION + (updateInfo.empty() ? "" : ": " + updateInfo), CANCEL},
                         {tr("Close", "Закрыть"), CANCEL}},
@@ -482,7 +506,7 @@ int main() {
                 if (pressed & ORBIS_PAD_BUTTON_CIRCLE) sfx::play(sfx::PROMPT_BACK);
                 else if (item >= 0 && item != wasItem && !ok) sfx::play(sfx::NAV);
             } else if (item >= 0) sfx::play(sfx::PROMPT);
-            else if (screen != wasScreen) sfx::play(screen > wasScreen ? sfx::ENTER : sfx::BACK);
+            else if (screen != wasScreen) sfx::play(screen > wasScreen || ok ? sfx::ENTER : sfx::BACK);
             else if (opened != wasFolder) sfx::play(opened >= 0 ? sfx::ENTER : sfx::BACK);
             else if ((focus == 11) != (wasFocus == 11)) sfx::play(focus == 11 ? sfx::WIDGETS_ON : sfx::WIDGETS_OFF);
             else if (ok && (picking || patching || focus == 4 || ((focus == 0 || focus == 8) && !games.empty()))) sfx::play(sfx::ENTER);
@@ -569,6 +593,7 @@ int main() {
         }
         if (loader.state == 0 && resting && !games.empty() && counts[sel] < 0 && !cache.count(games[sel].id))
             loader.request(games[sel], user);
+        if (page == 5 && gallery.pump()) dirty = 2;
         if (!dirty) { sceKernelUsleep(16000); continue; }
         dirty--;
         std::string card1, card2;
@@ -577,6 +602,7 @@ int main() {
         if (picking)
             drawPicker(fb, face, base, folders[pickFolder].name, all, apps, folders, pickFolder, chosen, pickRow, pickTop);
         else if (patching) drawPatches(fb, face, base, patchGame, patchVersion, patches, patchRow, patchError);
+        else if (page == 5) drawGallery(fb, face, base, gallery);
         else if (page == 3) drawLibrary(fb, face, base, totals, all, libRow, libTop);
         else if (page == 4) drawDetails(fb, face, base, libGame, libDetails, scroll, 2);
         else if (page) drawDetails(fb, face, base, games[sel], details, scroll, page);

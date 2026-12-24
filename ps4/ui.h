@@ -186,8 +186,10 @@ static void panel(uint32_t *fb, FT_Face f, const std::vector<std::string> &rows,
         text(fb, f, 32, left + 48, top + 75 + i * 70, rows[i], 0xffffff, 255);
     }
 }
+static const uint32_t *theme = 0; // picture for titles without a wallpaper of their own
 // darkened wallpaper, prepared once per selection
 static void compose(uint32_t *out, const uint32_t *wall) {
+    if (!wall) wall = theme;
     for (int y = 0; y < H; y++) {
         int shade = 70 + y * 150 / H;
         for (int x = 0; x < W; x++) out[y * W + x] = mix(wall ? wall[y * W + x] : 0x243a75, 0x05070d, shade);

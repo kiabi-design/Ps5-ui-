@@ -1,9 +1,18 @@
 // Waits for the PS button and brings the app to the front. Exits when FLAG is removed.
 #include <time.h>
+#include <sys/stat.h>
 #include <orbis/Pad.h>
 #include <orbis/SystemService.h>
 #include "system.h"
 
+// what each launch answered, for FTP: /data/orbita/ps.log
+static void note(const char *what, int result) {
+    mkdir("/user/data/orbita", 0777);
+    FILE *f = fopen("/user/data/orbita/ps.log", "a");
+    if (!f) return;
+    if (ftell(f) > 20000) f = freopen("/user/data/orbita/ps.log", "w", f);
+    if (f) fprintf(f, "%lld %s 0x%08x\n", (long long)time(0), what, result), fclose(f);
+}
 int main() {
     initLanguage();
     if (jailbreak()) {
@@ -21,6 +30,7 @@ int main() {
         notify(pad >= 0 ? tr("Main menu pin is active", "Фиксация главного меню включена")
                         : tr("Daemon: pad error", "Служба: ошибка геймпада"), pad >= 0 ? 0 : pad);
         bool was = false, again = false;
+        time_t pressed = 0;
         time_t last = time(0), beat = 0;
         while (access(FLAG, F_OK) == 0) {
             if (time(0) - last > 3) { // the clock jumped: the console was asleep
@@ -42,19 +52,20 @@ int main() {
                 reopen();
             }
             bool now = d.buttons & 0x10000; // PS button
-            // at once; if refused we were probably in front, so retry after the home screen appears
-            if (now && !was && launch(APP_ID) < 0) {
-                again = true;
-                FILE *f = fopen(GO_HOME, "w"); // tells the app to go back to the first title
-                if (f) fclose(f);
+            // one press is one launch: repeated calls restart the PS4 switch screen and the picture blinks
+            if (now && !was && last - pressed >= 2) {
+                pressed = last;
+                int r = launch(APP_ID);
+                note("press", r);
+                if (r < 0) { // refused: we were probably in front, so retry once after the home screen appears
+                    again = true;
+                    FILE *f = fopen(GO_HOME, "w"); // tells the app to go back to the first title
+                    if (f) fclose(f);
+                }
             }
             if (again && !now) {
-                // try early and often so the PS4 menu is on screen as briefly as possible;
-                // the last try is at 0.7 s, the delay that is known to work
-                for (int ms : {60, 60, 80, 100, 150, 250}) {
-                    sceKernelUsleep(ms * 1000);
-                    launch(APP_ID);
-                }
+                sceKernelUsleep(700000);
+                note("retry", launch(APP_ID));
                 again = false;
             }
             was = now;

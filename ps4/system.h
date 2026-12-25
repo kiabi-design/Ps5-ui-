@@ -52,6 +52,30 @@ static void lncReady() {
     static bool ready = false;
     if (!ready) sceLncUtilInitialize(), ready = true;
 }
+// The autostart payload cannot look the LncUtil functions up by name. The app has them, so it
+// saves which system module they are in and where inside it; that holds in every process.
+#define LNC_FILE "/user/data/ifps5_lnc.txt"
+static bool saveLncPlace(char *what, size_t room) { // "module init launch", also for app.log
+    const char *init = (const char *)&sceLncUtilInitialize, *start = (const char *)&sceLncUtilLaunchApp;
+    OrbisKernelModule list[256];
+    size_t count = 0;
+    snprintf(what, room, "not found");
+    if (sceKernelGetModuleList(list, 256, &count) != 0) return false;
+    for (size_t i = 0; i < count && i < 256; i++) {
+        OrbisKernelModuleInfo m = {};
+        m.size = sizeof(m);
+        if (sceKernelGetModuleInfo(list[i], &m) != 0) continue;
+        const char *base = (const char *)m.segmentInfo[0].address; // the code
+        const size_t size = m.segmentInfo[0].size;
+        if (start < base || start >= base + size || init < base || init >= base + size) continue;
+        snprintf(what, room, "%.200s %ld %ld", m.name, (long)(init - base), (long)(start - base));
+        FILE *f = fopen(LNC_FILE, "w");
+        if (!f) return false;
+        bool ok = fprintf(f, "%s\n", what) > 0;
+        return fclose(f) == 0 && ok;
+    }
+    return false;
+}
 static int launch(const char *id) {
     struct { uint32_t sz; int user, opt; uint64_t crash; int flag; } p = {sizeof(p), 0, 0, 0, 2};
     lncReady();

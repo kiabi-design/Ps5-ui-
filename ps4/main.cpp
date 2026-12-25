@@ -15,6 +15,8 @@
 #include "clock.h"
 #include "update.h"
 #include "favorites.h"
+#include "pads.h"
+#include "autorun.h"
 
 std::stringstream debugLogStream; // used by the SDK graphics code
 
@@ -23,9 +25,21 @@ static void die(const char *msg) {
     for (;;) sceKernelUsleep(1000000);
 }
 
+// what the app has done since it started, for FTP: /data/orbita/app.log
+static void step(const char *what) {
+    static uint64_t from = sceKernelGetProcessTime();
+    mkdir("/user/data/orbita", 0777);
+    FILE *f = fopen("/user/data/orbita/app.log", "a");
+    if (!f) return;
+    if (ftell(f) > 20000) f = freopen("/user/data/orbita/app.log", "w", f);
+    if (!f) return;
+    fprintf(f, "%lld +%llus %s\n", (long long)::time(0), (unsigned long long)((sceKernelGetProcessTime() - from) / 1000000), what);
+    fflush(f), fsync(fileno(f)), fclose(f);
+}
+
 // menu actions
 enum Act { CANCEL, CLOSE_APP, INFO, RENAME, DELETE, DELETE_YES, NEW_FOLDER, PICK, RENAME_FOLDER, DELETE_FOLDER, DELETE_FOLDER_YES,
-           TAKE_OUT, FAVORITE, UNFAVORITE, PATCHES, REDIRECT, PS4_SETTINGS, REST, OFF, RESTART, SOUND, THEMES };
+           TAKE_OUT, FAVORITE, UNFAVORITE, PATCHES, REDIRECT, PS4_SETTINGS, REST, OFF, RESTART, SOUND, THEMES, AUTOSTART };
 typedef std::vector<std::pair<std::string, Act>> Menu;
 
 static bool isFolder(const std::string &id) { return !id.compare(0, 2, "F:"); }
@@ -47,8 +61,9 @@ int main() {
     int user = 0;
     sceUserServiceGetInitialUser(&user);
     scePadInit();
-    int pad = scePadOpen(user, ORBIS_PAD_PORT_TYPE_STANDARD, 0, NULL);
-    if (pad < 0) die("pad\n");
+    static Pads pads; // every signed-in user's controller
+    pads.refresh(user);
+    pads.active = user;
 
     sceSysmoduleLoadModule(ORBIS_SYSMODULE_IME_DIALOG);
     std::vector<ui::Game> all, games; // everything installed / the tiles on screen
@@ -62,6 +77,7 @@ int main() {
     sfx::start("/app0/assets/sounds/");
     bool root = jailbreak();
     if (root) sfx::loadSetting();
+    if (root) step("start: access ok");
     std::set<std::string> running, found; // open apps; "found" is the check in progress
     std::map<std::string, int> open;
     size_t checking = 0;
@@ -116,8 +132,30 @@ int main() {
     bool picking = false;     // folder contents screen
     std::set<std::string> chosen;
     int pickFolder = -1, pickRow = 0, pickTop = 0;
+    if (root) step("games loaded; PS button next");
     if (root) ensurePin(); // on by default; the daemon does not survive a reboot
+    if (root) step("PS button done");
     redirect = root && access(FLAG, F_OK) == 0;
+    bool autostart = root && access(AUTOSTART_OFF, F_OK) != 0; // open Orbita when the HEN has loaded
+    auto setUpAutostart = [&] {
+        bool fresh = false;
+        if (!installAutostart(fresh))
+            status = tr("Autostart could not be set up", "Не удалось настроить автозапуск");
+        else if (fresh)
+            notify(tr("Autostart added. Keep AutoRun switched on in the HEN settings",
+                      "Автозапуск добавлен. Включите AutoRun в настройках HEN"));
+    };
+    if (root) { // the payload needs these before it can open anything
+        char place[240], line[280];
+        bool saved = saveLncPlace(place, sizeof(place));
+        snprintf(line, sizeof(line), "LncUtil %s: %s", saved ? "saved" : "NOT saved", place);
+        step(line);
+        if (!saved) unlink(LNC_FILE);
+    }
+    if (root) setUpAutostart(); // also brings the pin back after a reboot
+    if (root) step("autostart set up; screen next");
+    uint64_t started = sceKernelGetProcessTime();
+    int alive = 0; // marks written so far
     time_t clockSeen = ::time(0), pinAt = 0; // to notice rest mode
     unlink(GO_HOME);                         // left over from before
     static uint32_t fb[ui::W * ui::H];
@@ -205,11 +243,13 @@ int main() {
     for (;;) {
         uint64_t time = sceKernelGetProcessTime();
         float dt = (time - last) / 1000000.f;
+        if (root && alive < 3 && time - started > (alive == 0 ? 1000000u : alive == 1 ? 10000000u : 30000000u))
+            step(alive == 0 ? "screen is running" : alive == 1 ? "running 10 s" : "running 30 s"), alive++;
         last = time;
         if (dt > 0.05f) dt = 0.05f;
         if (readClock(ui::clockTime, ui::clockDate)) dirty = 2;
         time_t seconds = ::time(0);
-        if (seconds - clockSeen > 5) pinAt = seconds + 8; // just woke up: give the daemon time to recover
+        if (seconds - clockSeen > 5) pinAt = seconds + 8, pads.reset(); // just woke up: give the daemon time to recover
         clockSeen = seconds;
         if (pinAt && seconds >= pinAt) {
             pinAt = 0;
@@ -223,8 +263,9 @@ int main() {
             for (int i = 0; i < (int)games.size(); i++)
                 if (counts[i] < 0) { sel = i; break; } // folders stand before the titles
         }
-        OrbisPadData d = {};
-        if (scePadReadState(pad, &d) == 0) {
+        pads.refresh(user); // a second controller can sign in at any moment
+        {
+            OrbisPadData d = pads.read();
             // left stick works like the d-pad (dominant direction only)
             int sx = d.leftStick.x - 128, sy = d.leftStick.y - 128;
             if (d.connected && abs(sx) > 70 && abs(sx) >= abs(sy))
@@ -351,6 +392,15 @@ int main() {
                         item = 1;
                         sfx::play(sfx::PROMPT_ENTER);
                     }
+                    else if (pick == AUTOSTART) {
+                        autostart = !autostart;
+                        if (autostart) unlink(AUTOSTART_OFF), setUpAutostart();
+                        else writeText(AUTOSTART_OFF, "off\n");
+                        autostart = access(AUTOSTART_OFF, F_OK) != 0;
+                        rows[2].first = autostart ? tr("Open after boot: On", "Открывать после загрузки: вкл")
+                                                  : tr("Open after boot: Off", "Открывать после загрузки: выкл");
+                        item = 2;
+                    }
                     else if (pick == REDIRECT) {
                         bool wanted = !redirect;
                         const char *result = setRedirect(wanted);
@@ -360,7 +410,7 @@ int main() {
                                                  : tr("Pin main menu: Off", "Зафиксировать главное меню: выкл");
                         item = 0;
                     } else if (pick == NEW_FOLDER) {
-                        std::string name = cleanName(keyboard(user, tr("Folder name", "Название папки"), present));
+                        std::string name = cleanName(keyboard(pads.active, tr("Folder name", "Название папки"), present));
                         prev = ~0u; // ignore buttons still held from the keyboard
                         if (!name.empty()) {
                             folders.push_back({name, {}});
@@ -388,7 +438,7 @@ int main() {
                         patching = true, patchRow = 0, patchError = "";
                     } else if (pick == PICK) startPicker(opened >= 0 ? opened : dir);
                     else if (pick == RENAME_FOLDER && dir >= 0) {
-                        std::string name = cleanName(keyboard(user, tr("Folder name", "Название папки"), present));
+                        std::string name = cleanName(keyboard(pads.active, tr("Folder name", "Название папки"), present));
                         prev = ~0u;
                         if (!name.empty()) folders[dir].name = name, save(), rebuild(target);
                     } else if (pick == DELETE_FOLDER && dir >= 0) {
@@ -405,7 +455,7 @@ int main() {
                     else if (t >= 0 && pick == INFO) details = loadDetails(games[t], user), page = 1, scroll = 0;
                     else if (pick == TAKE_OUT && opened >= 0) folders[opened].ids.erase(target), save(), rebuild("");
                     else if (t >= 0 && pick == RENAME) {
-                        std::string name = cleanName(keyboard(user, tr("New name", "Новое название"), present));
+                        std::string name = cleanName(keyboard(pads.active, tr("New name", "Новое название"), present));
                         FILE *f = name.empty() ? 0 : fopen(NAMES, "a");
                         if (f) {
                             fprintf(f, "%s=%s\n", target.c_str(), name.c_str()), fclose(f);
@@ -516,6 +566,8 @@ int main() {
                 rows = {{redirect ? tr("Pin main menu: On", "Зафиксировать главное меню: вкл")
                           : tr("Pin main menu: Off", "Зафиксировать главное меню: выкл"), REDIRECT},
                         {sfx::enabled ? tr("Sounds: On", "Звуки: вкл") : tr("Sounds: Off", "Звуки: выкл"), SOUND},
+                        {autostart ? tr("Open after boot: On", "Открывать после загрузки: вкл")
+                          : tr("Open after boot: Off", "Открывать после загрузки: выкл"), AUTOSTART},
                         {tr("Theme", "Тема"), THEMES},
                         {tr("PS4 settings", "Настройки PS4"), PS4_SETTINGS},
                         {std::string(tr("Orbita ", "Орбита ")) + APP_VERSION + (updateInfo.empty() ? "" : ": " + updateInfo), CANCEL},

@@ -4,6 +4,7 @@
 #include <orbis/Pad.h>
 #include <orbis/SystemService.h>
 #include "system.h"
+#include "pads.h"
 
 // what each launch answered, for FTP: /data/orbita/ps.log
 static void note(const char *what, int result) {
@@ -19,16 +20,19 @@ int main() {
         sceSystemServiceRegisterDaemon();
         sceUserServiceInitialize(0);
         scePadInit();
-        int user = 0, pad = -1, idle = 0;
-        auto reopen = [&] { // the handle goes stale after rest mode or a new login
-            if (pad >= 0) scePadClose(pad);
+        ((int (*)(int))scePadSetProcessPrivilege)(1); // lets the daemon see the PS button
+        Pads pads; // PS on any signed-in controller opens the app
+        int user = 0, idle = 0;
+        auto reopen = [&] { // handles go stale after rest mode or a new login
+            pads.reset();
             sceUserServiceGetForegroundUser(&user);
-            ((int (*)(int))scePadSetProcessPrivilege)(1);
-            pad = scePadOpen(user, 0, 0, 0);
+            pads.refresh(user);
         };
         reopen();
-        notify(pad >= 0 ? tr("Main menu pin is active", "Фиксация главного меню включена")
-                        : tr("Daemon: pad error", "Служба: ошибка геймпада"), pad >= 0 ? 0 : pad);
+        bool ready = false;
+        for (int h : pads.handle) ready = ready || h >= 0;
+        notify(ready ? tr("Main menu pin is active", "Фиксация главного меню включена")
+                     : tr("Daemon: pad error", "Служба: ошибка геймпада"));
         bool was = false, again = false;
         time_t pressed = 0;
         time_t last = time(0), beat = 0;
@@ -39,15 +43,16 @@ int main() {
                 was = again = false;
             }
             last = time(0);
-            OrbisPadData d = {};
-            if (pad >= 0 && scePadReadState(pad, &d) == 0 && d.connected) {
+            pads.refresh(user);
+            OrbisPadData d = pads.read();
+            if (d.connected) {
                 idle = 0;
                 if (last - beat >= 2) {
                     FILE *f = fopen(BEAT, "w");
                     if (f) fprintf(f, "%lld\n", (long long)last), fclose(f);
                     beat = last;
                 }
-            } else if (++idle >= 400) { // about two seconds without the controller
+            } else if (++idle >= 400) { // about two seconds without any controller
                 idle = 0;
                 reopen();
             }

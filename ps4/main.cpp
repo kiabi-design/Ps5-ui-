@@ -754,8 +754,18 @@ int main() {
         else if (page == 4) drawDetails(fb, face, base, libGame, libDetails, scroll, 2);
         else if (page) drawDetails(fb, face, base, games[sel], details, scroll, page);
         else {
+            std::string played; // for the pill on the home screen; games only
+            if (!games.empty() && counts[sel] < 0 && !apps.count(games[sel].id)) {
+                static std::string playedId;
+                static long long seconds = 0;
+                static time_t playedAt = 0;
+                if (playedId != games[sel].id || ::time(0) != playedAt) // the file is read once a second at most
+                    playedId = games[sel].id, playedAt = ::time(0), seconds = readNumber(playPath(playedId).c_str());
+                played = seconds >= 3600 ? std::to_string(seconds / 3600) + tr("h", " ч")
+                                         : std::to_string(seconds / 60) + tr("m", " мин");
+            }
             ui::draw(fb, face, games, counts, opened >= 0 ? folders[opened].name : "", sel, pos, base, status, focus, tab,
-                     running, hen, fade, card1, card2, percent, dash > favUp ? dash : favUp);
+                     running, hen, fade, card1, card2, percent, dash > favUp ? dash : favUp, played);
             if (dash > 0) {
                 const bool title = !games.empty() && counts[sel] < 0;
                 drawDash(fb, face, totals, totalsReady, padCount, dash);

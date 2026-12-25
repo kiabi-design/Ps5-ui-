@@ -152,7 +152,7 @@ static std::string gigabytes(uint64_t bytes) {
     return s;
 }
 // t: 0 = hidden below the screen, 1 = in place
-static void drawDash(uint32_t *fb, FT_Face f, const Totals &d, bool ready, bool connected, float t) {
+static void drawDash(uint32_t *fb, FT_Face f, const Totals &d, bool ready, int pads, float t) {
     using namespace ui;
     float e = t * t * (3 - 2 * t);
     int y = 560 + (int)((1 - e) * (H - 560)), a = (int)(255 * e);
@@ -178,17 +178,20 @@ static void drawDash(uint32_t *fb, FT_Face f, const Totals &d, bool ready, bool 
             centered(fb, f, 22, cx, y + 304, name[i], 0xffffff, a * 2 / 3);
         }
     }
-    // controller
+    // controllers, one line each
     padIcon(fb, 728, y + 52);
     text(fb, f, 32, 776, y + 63, "DualShock 4", 0xffffff, a);
-    for (int j = -62; j <= 62; j++) // ring
-        for (int i = -62; i <= 62; i++)
-            put(fb, 784 + i, y + 180 + j, connected ? 0x2ecc71 : 0x808898, cover(fabsf(hypotf(i, j) - 56) - 4) * a / 255);
-    if (e > 0.99f) padIcon(fb, 784, y + 182);
-    text(fb, f, 30, 870, y + 160, connected ? tr("Connected", "Подключён") : tr("Disconnected", "Отключён"), 0xffffff, a);
-    text(fb, f, 24, 870, y + 200, tr("Battery: no data", "Заряд: нет данных"), 0xffffff, a * 2 / 3);
-    text(fb, f, 22, 712, y + 282, tr("The PS4 does not give apps the charge.", "PS4 не передаёт заряд приложениям."), 0xffffff, a / 2);
-    text(fb, f, 22, 712, y + 312, tr("Hold the PS button to see it.", "Его видно, если удержать кнопку PS."), 0xffffff, a / 2);
+    std::string number = std::to_string(pads) + " / 4";
+    text(fb, f, 32, 1208 - width(f, 32, number), y + 63, number, 0xffffff, a);
+    for (int i = 0; i < 4; i++) {
+        const bool on = i < pads;
+        const int line = y + 120 + i * 46;
+        rrect(fb, 712, line - 18, 18, 18, 9, on ? 0x2ecc71 : 0x808898, a);
+        text(fb, f, 28, 746, line, std::string(tr("Controller ", "Геймпад ")) + std::to_string(i + 1), 0xffffff, on ? a : a / 2);
+        std::string state = on ? tr("Connected", "Подключён") : tr("Not connected", "Не подключён");
+        text(fb, f, 24, 1208 - width(f, 24, state), line, state, 0xffffff, on ? a : a / 2);
+    }
+    text(fb, f, 22, 712, y + 312, tr("Charge: hold the PS button.", "Заряд: удерживайте кнопку PS."), 0xffffff, a / 2);
     // storage
     diskIcon(fb, 1312, y + 52);
     text(fb, f, 32, 1344, y + 63, tr("Console storage", "Память консоли"), 0xffffff, a);
@@ -207,4 +210,26 @@ static void drawDash(uint32_t *fb, FT_Face f, const Totals &d, bool ready, bool 
     rrect(fb, 1296, y + 292, 496, 14, 7, 0xffffff, a / 5);
     int bar = (int)(496.0 * used / d.disk);
     rrect(fb, 1296, y + 292, bar < 14 ? 14 : bar, 14, 7, 0x4d8dff, a);
+}
+// the strip under the three cards: time spent in the selected title
+static void drawPlayTime(uint32_t *fb, FT_Face f, const std::string &name, long long seconds, bool counting, float t) {
+    using namespace ui;
+    float e = t * t * (3 - 2 * t);
+    int y = 920 + (int)((1 - e) * (H - 560)), a = (int)(255 * e);
+    rrect(fb, 96, y, 1728, 120, 28, 0x0d1220, a * 225 / 255);
+    text(fb, f, 32, 128, y + 50, tr("Play time", "Игровое время"), 0xffffff, a);
+    std::string line = name.empty() ? std::string(tr("Select a game", "Выберите игру")) : clip(name, 60);
+    text(fb, f, 24, 128, y + 92, line, 0xffffff, a * 2 / 3);
+    if (!name.empty()) {
+        std::string value;
+        if (!seconds) value = tr("no data yet", "пока нет данных");
+        else if (seconds < 60) value = tr("less than a minute", "меньше минуты");
+        else if (seconds < 3600) value = std::to_string(seconds / 60) + tr(" min", " мин");
+        else value = std::to_string(seconds / 3600) + tr(" h ", " ч ") + std::to_string(seconds / 60 % 60) + tr(" min", " мин");
+        text(fb, f, 40, 1792 - width(f, 40, value), y + 62, value, 0xffffff, a);
+    }
+    if (!counting) {
+        std::string off = tr("Not counted: Pin main menu is off", "Не считается: фиксация главного меню выключена");
+        text(fb, f, 22, 1792 - width(f, 22, off), y + 100, off, 0xffffff, a / 2);
+    }
 }

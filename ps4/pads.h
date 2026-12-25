@@ -10,6 +10,7 @@ struct Pads {
     time_t seen[4] = {0}, listed = 0; // last good reading; last look at who is signed in
     int active = -1;                  // user whose controller pressed something last
     bool connected = false;
+    int count = 0;                    // controllers connected right now
     void close(int i) {
         if (handle[i] >= 0) scePadClose(handle[i]);
         handle[i] = -1;
@@ -36,11 +37,11 @@ struct Pads {
     OrbisPadData read() {
         OrbisPadData out = {};
         out.leftStick.x = out.leftStick.y = 128;
-        connected = false;
+        connected = false, count = 0;
         for (int i = 0; i < 4; i++) {
             OrbisPadData d = {};
             if (handle[i] < 0 || scePadReadState(handle[i], &d) != 0 || !d.connected) continue;
-            seen[i] = time(0), connected = true;
+            seen[i] = time(0), connected = true, count++;
             out.buttons |= d.buttons;
             if (abs(d.leftStick.x - 128) + abs(d.leftStick.y - 128) >
                 abs(out.leftStick.x - 128) + abs(out.leftStick.y - 128))

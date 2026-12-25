@@ -5,6 +5,7 @@
 #include <orbis/SystemService.h>
 #include "system.h"
 #include "pads.h"
+#include "playtime.h"
 
 // what each launch answered, for FTP: /data/orbita/ps.log
 static void note(const char *what, int result) {
@@ -36,7 +37,9 @@ int main() {
         bool was = false, again = false;
         time_t pressed = 0;
         time_t last = time(0), beat = 0;
+        PlayClock clock;
         while (access(FLAG, F_OK) == 0) {
+            clock.tick();
             if (time(0) - last > 3) { // the clock jumped: the console was asleep
                 sceKernelUsleep(2000000);
                 reopen();

@@ -17,6 +17,7 @@
 #include "favorites.h"
 #include "pads.h"
 #include "autorun.h"
+#include "playtime.h"
 
 std::stringstream debugLogStream; // used by the SDK graphics code
 
@@ -39,7 +40,7 @@ static void step(const char *what) {
 
 // menu actions
 enum Act { CANCEL, CLOSE_APP, INFO, RENAME, DELETE, DELETE_YES, NEW_FOLDER, PICK, RENAME_FOLDER, DELETE_FOLDER, DELETE_FOLDER_YES,
-           TAKE_OUT, FAVORITE, UNFAVORITE, PATCHES, REDIRECT, PS4_SETTINGS, REST, OFF, RESTART, SOUND, THEMES, AUTOSTART };
+           TAKE_OUT, FAVORITE, UNFAVORITE, PATCHES, REDIRECT, PS4_SETTINGS, REST, OFF, RESTART, OFF_YES, RESTART_YES, SOUND, THEMES, AUTOSTART };
 typedef std::vector<std::pair<std::string, Act>> Menu;
 
 static bool isFolder(const std::string &id) { return !id.compare(0, 2, "F:"); }
@@ -104,6 +105,7 @@ int main() {
     Details libDetails;
     ui::Game libGame = {"", "", "", 0};
     bool menuAtDots = false, connected = false;
+    int padCount = 0;
     static TotalsLoader totalsLoader;
     Totals totals;
     bool totalsReady = false;
@@ -263,9 +265,11 @@ int main() {
             for (int i = 0; i < (int)games.size(); i++)
                 if (counts[i] < 0) { sel = i; break; } // folders stand before the titles
         }
+        if (root) playFront(); // the daemon does not count play time meanwhile
         pads.refresh(user); // a second controller can sign in at any moment
         {
             OrbisPadData d = pads.read();
+            if (pads.count != padCount) padCount = pads.count, dirty = 2;
             // left stick works like the d-pad (dominant direction only)
             int sx = d.leftStick.x - 128, sy = d.leftStick.y - 128;
             if (d.connected && abs(sx) > 70 && abs(sx) >= abs(sy))
@@ -382,8 +386,17 @@ int main() {
                         if (games[i].id == target) t = i;
                     if (isFolder(target)) dir = atoi(target.c_str() + 2);
                     if (pick == REST) power(POWER_REST);
-                    else if (pick == OFF) power(POWER_OFF);
-                    else if (pick == RESTART) power(POWER_RESTART);
+                    else if (pick == OFF) {
+                        rows = {{tr("No, cancel", "Нет, отмена"), CANCEL},
+                                {tr("Yes, turn off the console", "Да, выключить консоль"), OFF_YES}};
+                        item = 0;
+                    } else if (pick == RESTART) {
+                        rows = {{tr("No, cancel", "Нет, отмена"), CANCEL},
+                                {tr("Yes, restart the console", "Да, перезагрузить консоль"), RESTART_YES}};
+                        item = 0;
+                    }
+                    else if (pick == OFF_YES) power(POWER_OFF);
+                    else if (pick == RESTART_YES) power(POWER_RESTART);
                     else if (pick == PS4_SETTINGS) openSettings(user);
                     else if (pick == THEMES) gallery.open(), page = 5;
                     else if (pick == SOUND) {
@@ -466,7 +479,7 @@ int main() {
                         prev = ~0u;
                     } else if (t >= 0 && pick == DELETE) {
                         rows = {{tr("No, keep it", "Нет, оставить"), CANCEL},
-                                {tr("Yes, delete ", "Да, удалить ") + target, DELETE_YES}};
+                                {tr("Yes, delete ", "Да, удалить ") + ui::clip(games[t].name, 32), DELETE_YES}};
                         item = 0;
                     } else if (t >= 0 && pick == DELETE_YES) {
                         if (uninstall(target)) {
@@ -743,7 +756,12 @@ int main() {
         else {
             ui::draw(fb, face, games, counts, opened >= 0 ? folders[opened].name : "", sel, pos, base, status, focus, tab,
                      running, hen, fade, card1, card2, percent, dash > favUp ? dash : favUp);
-            if (dash > 0) drawDash(fb, face, totals, totalsReady, connected, dash);
+            if (dash > 0) {
+                const bool title = !games.empty() && counts[sel] < 0;
+                drawDash(fb, face, totals, totalsReady, padCount, dash);
+                drawPlayTime(fb, face, title ? games[sel].name : "",
+                             title ? readNumber(playPath(games[sel].id).c_str()) : 0, redirect, dash);
+            }
             if (favUp > 0) {
                 int middle;
                 drawFavorites(fb, face, favoriteRow(favorites, all, middle), favPos, running, favUp);

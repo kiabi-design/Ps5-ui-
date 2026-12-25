@@ -186,8 +186,10 @@ static void panel(uint32_t *fb, FT_Face f, const std::vector<std::string> &rows,
         text(fb, f, 32, left + 48, top + 75 + i * 70, rows[i], 0xffffff, 255);
     }
 }
+static const uint32_t *theme = 0; // picture for titles without a wallpaper of their own
 // darkened wallpaper, prepared once per selection
 static void compose(uint32_t *out, const uint32_t *wall) {
+    if (!wall) wall = theme;
     for (int y = 0; y < H; y++) {
         int shade = 70 + y * 150 / H;
         for (int x = 0; x < W; x++) out[y * W + x] = mix(wall ? wall[y * W + x] : 0x243a75, 0x05070d, shade);
@@ -217,7 +219,8 @@ static void roundButtons(uint32_t *fb, FT_Face f, int focus, const char *hen) {
 static void draw(uint32_t *fb, FT_Face f, const std::vector<Game> &games, const std::vector<int> &counts, const std::string &folder,
                  int sel, float pos, const uint32_t *base, const std::string &status, int focus, int tab,
                  const std::set<std::string> &running, const char *hen, int fade,
-                 const std::string &card1, const std::string &card2, int percent, float dash = 0) {
+                 const std::string &card1, const std::string &card2, int percent, float dash = 0,
+                 const std::string &played = "") {
     memcpy(fb, base, W * H * 4);
     roundButtons(fb, f, focus, hen);
     if (folder.empty()) {
@@ -243,6 +246,7 @@ static void draw(uint32_t *fb, FT_Face f, const std::vector<Game> &games, const 
     }
     text(fb, f, 30, 96, 470, status, 0xffffff, 230);
     if (games.empty()) {
+        if (dash > 0) return; // the widgets or favourites are there
         text(fb, f, 48, 96, 690, folder.empty() ? tr("Nothing here", "Здесь пусто") : tr("The folder is empty", "Папка пуста"), 0xffffff, 255);
         int x = icon(fb, f, 5, 96, 750);
         text(fb, f, 30, x, 782, folder.empty() ? tr("Create a folder", "Создать папку") : tr("Choose games and apps", "Выбрать игры и приложения"), 0xffffff, 200);
@@ -262,6 +266,25 @@ static void draw(uint32_t *fb, FT_Face f, const std::vector<Game> &games, const 
     rrect(fb, 396, 800, 80, 80, 40, 0xffffff, a(focus == 1 ? 255 : 60));
     text(fb, f, 36, 421, 849, "...", focus == 1 ? 0x10131c : 0xffffff, a(255));
     if (dir) return;
+    if (!played.empty()) { // PS5-style pills: progress and play time, right edge fixed
+        const int top = 848, high = 54;
+        int w = 66 + width(f, 26, played), x = 1747 - w;
+        rrect(fb, x, top, w, high, 14, 0x0b0d12, a(215));
+        rrect(fb, x + 18, top + 16, 22, 22, 11, 0xffffff, a(255)); // clock face and hands
+        rrect(fb, x + 28, top + 20, 3, 9, 1, 0x0b0d12, a(255));
+        rrect(fb, x + 28, top + 26, 8, 3, 1, 0x0b0d12, a(255));
+        text(fb, f, 26, x + 50, top + 36, played, 0xffffff, a(255));
+        if (percent >= 0) {
+            std::string done = std::to_string(percent) + "%";
+            w = 68 + width(f, 26, done), x -= w + 32;
+            rrect(fb, x, top, w, high, 14, 0x0b0d12, a(215));
+            rrect(fb, x + 18, top + 32, 7, 6, 1, 0xffffff, a(255)); // three steps and a marker
+            rrect(fb, x + 26, top + 27, 7, 11, 1, 0xffffff, a(255));
+            rrect(fb, x + 34, top + 21, 7, 17, 1, 0xffffff, a(255));
+            rrect(fb, x + 21, top + 17, 8, 8, 4, 0xffffff, a(255));
+            text(fb, f, 26, x + 52, top + 36, done, 0xffffff, a(255));
+        }
+    }
     { // information card
         bool on = focus == 9;
         uint32_t ink = on ? 0x10131c : 0xffffff;

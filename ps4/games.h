@@ -13,6 +13,7 @@
 #include <algorithm>
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_PNG
+#define STBI_ONLY_JPEG // screenshots
 #include "stb_image.h"
 #include "system.h"
 #include "ui.h"

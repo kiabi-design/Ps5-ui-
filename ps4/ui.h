@@ -245,6 +245,7 @@ static void draw(uint32_t *fb, FT_Face f, const std::vector<Game> &games, const 
     }
     text(fb, f, 30, 96, 470, status, 0xffffff, 230);
     if (games.empty()) {
+        if (dash > 0) return; // the widgets or favourites are there
         text(fb, f, 48, 96, 690, folder.empty() ? tr("Nothing here", "Здесь пусто") : tr("The folder is empty", "Папка пуста"), 0xffffff, 255);
         int x = icon(fb, f, 5, 96, 750);
         text(fb, f, 30, x, 782, folder.empty() ? tr("Create a folder", "Создать папку") : tr("Choose games and apps", "Выбрать игры и приложения"), 0xffffff, 200);

@@ -482,7 +482,9 @@ int main() {
                                 {tr("Yes, delete ", "Да, удалить ") + ui::clip(games[t].name, 32), DELETE_YES}};
                         item = 0;
                     } else if (t >= 0 && pick == DELETE_YES) {
-                        if (uninstall(target)) {
+                        if (!target.compare(0, 4, "NPXS")) {
+                            status = tr("System apps cannot be deleted", "Системные приложения удалить нельзя");
+                        } else if (uninstall(target)) {
                             for (int i = 0; i < (int)all.size(); i++)
                                 if (all[i].id == target) {
                                     free(all[i].icon);
@@ -619,7 +621,8 @@ int main() {
                     }
                     if (opened >= 0 && !target.empty()) add(tr("Remove from folder", "Убрать из папки"), TAKE_OUT);
                     if (opened < 0) add(tr("Create folder", "Создать папку"), NEW_FOLDER);
-                    if (!target.empty()) add(tr("Delete", "Удалить"), DELETE);
+                    if (!target.empty() && target.compare(0, 4, "NPXS") != 0) // system titles cannot be uninstalled
+                        add(tr("Delete", "Удалить"), DELETE);
                 }
                 add(tr("Cancel", "Отмена"), CANCEL);
             } else if (cross && (focus == 0 || focus == 8) && !games.empty() && counts[sel] >= 0) { // open a folder

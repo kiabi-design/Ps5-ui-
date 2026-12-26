@@ -29,9 +29,9 @@ static void rrect(uint32_t *fb, int x, int y, int w, int h, int r, uint32_t c, i
     if (a <= 0 || w <= 0 || h <= 0) return;
     int i0 = x < 0 ? -x : 0, i1 = x + w > W ? W - x : w, j0 = y < 0 ? -y : 0, j1 = y + h > H ? H - y : h;
     if (i0 >= i1 || j0 >= j1) return;
-    static int column[W]; // image column for every pixel column, so no division per pixel
-    if (img)
-        for (int i = i0; i < i1; i++) column[i] = i * 220 / w;
+    static int column[W]; // image column for every visible pixel column, so no division per pixel
+    if (img) // indexed from i0: a rectangle wider than the screen starts at a negative x
+        for (int i = i0; i < i1; i++) column[i - i0] = i * 220 / w;
     for (int j = j0; j < j1; j++) {
         uint32_t *line = fb + (y + j) * W + x;
         const uint32_t *src = img ? img + j * 220 / h * 220 : 0;
@@ -39,7 +39,7 @@ static void rrect(uint32_t *fb, int x, int y, int w, int h, int r, uint32_t c, i
         auto corner = [&](int i) { // smooth rounded corners
             int dx = i < r ? r - i : (i >= w - r ? i - (w - r - 1) : 0);
             float cov = dx && dy ? 0.5f + r - sqrtf((float)(dx * dx + dy * dy)) : 1.f;
-            if (cov > 0) put(fb, x + i, y + j, src ? src[column[i]] : c, cov < 1 ? (int)(a * cov) : a);
+            if (cov > 0) put(fb, x + i, y + j, src ? src[column[i - i0]] : c, cov < 1 ? (int)(a * cov) : a);
         };
         int left = dy ? r : 0, right = dy ? w - r : w; // the straight part of this line
         if (left < i0) left = i0;
@@ -48,11 +48,11 @@ static void rrect(uint32_t *fb, int x, int y, int w, int h, int r, uint32_t c, i
         for (int i = i0; i < left; i++) corner(i);
         if (a >= 255) {
             if (src)
-                for (int i = left; i < right; i++) line[i] = src[column[i]];
+                for (int i = left; i < right; i++) line[i] = src[column[i - i0]];
             else
                 for (int i = left; i < right; i++) line[i] = c;
         } else {
-            for (int i = left; i < right; i++) line[i] = mix(line[i], src ? src[column[i]] : c, a);
+            for (int i = left; i < right; i++) line[i] = mix(line[i], src ? src[column[i - i0]] : c, a);
         }
         for (int i = right; i < i1; i++) corner(i);
     }

@@ -49,6 +49,7 @@ static std::string keyboard(int user, const char *title, F present) { // keeps p
     return out;
 }
 static bool uninstall(const std::string &id) {
+    if (!id.compare(0, 4, "NPXS")) return false; // system titles cannot be uninstalled
     const char *lib = "/system/common/lib/libSceAppInstUtil.sprx";
     int (*init)() = (int (*)())sym(lib, "sceAppInstUtilInitialize");
     int (*del)(const char *) = (int (*)(const char *))sym(lib, "sceAppInstUtilAppUnInstall");

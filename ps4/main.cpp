@@ -151,6 +151,7 @@ int main() {
     int scroll = 0;
     const Details noDetails;
     std::string detailsId;   // the title on the information or trophy page
+    int detailsFrom = 0;     // the page to return to from it: home or the library
     std::string cardId;      // whose card texts are in card1 and card2
     std::string card1, card2;
     int percent = -1;
@@ -401,7 +402,24 @@ int main() {
                 if (down & ORBIS_PAD_BUTTON_CIRCLE) page = 0, gallery.close(), dirty = 2;
                 down = 0;
             }
-            if (page == 6) { // library
+            if (page == 6 && item < 0 && !patching && (down & ORBIS_PAD_BUTTON_OPTIONS)) { // menu of one title
+                if (const ui::Game *g = lib.selected(all, apps)) {
+                    target = g->id, rows.clear(), item = 0, dirty = 2, powerMenu = false, status = "";
+                    auto add = [&](const char *label, Act a) { rows.push_back({label, a}); };
+                    if (!apps.count(target)) add("\xe2\x98\x85 GoldHEN Patch Menu \xe2\x98\x85", PATCHES); // games only
+                    if (sceLncUtilGetAppId(target.c_str()) > 0 || systemApps().count(target))
+                        add(tr("Close app", "Закрыть приложение"), CLOSE_APP);
+                    add(tr("Information", "Сведения"), INFO);
+                    add(tr("Rename", "Переименовать"), RENAME);
+                    if (std::find(favorites.begin(), favorites.end(), target) != favorites.end())
+                        add(tr("Remove from favourites", "Убрать из избранного"), UNFAVORITE);
+                    else add(tr("Add to favourites", "Добавить в избранное"), FAVORITE);
+                    add(tr("Delete", "Удалить"), DELETE);
+                    add(tr("Cancel", "Отмена"), CANCEL);
+                }
+                down = 0;
+            }
+            if (page == 6 && item < 0) { // library; an open menu takes the buttons
                 bool close = false;
                 std::string id = down ? lib.input(down, all, apps, close) : "";
                 if (close) page = 0;
@@ -427,12 +445,12 @@ int main() {
                 if (down & ORBIS_PAD_BUTTON_CIRCLE) page = 0, dirty = 2;
                 down = 0;
             }
-            if (page) { // information or trophies of one game
+            if (page && page != 6) { // information or trophies of one game
                 int count = page == 4 ? libDetails.trophies.size()
                             : page == 2 && cache.count(detailsId) ? cache[detailsId].trophies.size() : 0;
                 if ((down & ORBIS_PAD_BUTTON_UP) && scroll > 0) scroll--, dirty = 2;
                 if ((down & ORBIS_PAD_BUTTON_DOWN) && scroll + 6 < count) scroll++, dirty = 2;
-                if (down & ORBIS_PAD_BUTTON_CIRCLE) page = page == 4 ? 3 : 0, dirty = 2;
+                if (down & ORBIS_PAD_BUTTON_CIRCLE) page = page == 4 ? 3 : detailsFrom, dirty = 2;
                 down = 0;
             }
             if (item >= 0) { // menu
@@ -448,6 +466,9 @@ int main() {
                     for (int i = 0; i < (int)games.size(); i++)
                         if (games[i].id == target) t = i;
                     if (isFolder(target)) dir = atoi(target.c_str() + 2);
+                    const ui::Game *chosenGame = t >= 0 ? &games[t] : 0; // in the library it may have no tile
+                    for (auto &g : all)
+                        if (!chosenGame && g.id == target) chosenGame = &g;
                     if (pick == REST) power(POWER_REST);
                     else if (pick == OFF) {
                         rows = {{tr("No, cancel", "Нет, отмена"), CANCEL},
@@ -537,8 +558,8 @@ int main() {
                         favorites.erase(std::remove(favorites.begin(), favorites.end(), target), favorites.end());
                         status = tr("Removed from favourites", "Убрано из избранного");
                         saveFav(), favoriteMiddle();
-                    } else if (t >= 0 && pick == PATCHES) {
-                        patchGame = games[t];
+                    } else if (chosenGame && pick == PATCHES) {
+                        patchGame = *chosenGame;
                         patchVersion = sfoGet(patchGame.meta + "/param.sfo", "APP_VER");
                         patches = loadPatches(patchGame.id, patchVersion);
                         patching = true, patchRow = 0, patchError = "";
@@ -558,23 +579,23 @@ int main() {
                         status = tr("Folder deleted, its contents are back on the home screen",
                                     "Папка удалена, её содержимое вернулось на главный экран");
                     } else if (pick == CLOSE_APP) closeApp(target), checked = 0, scanning = false;
-                    else if (t >= 0 && pick == INFO) detailsId = games[t].id, page = 1, scroll = 0;
+                    else if (chosenGame && pick == INFO) detailsFrom = page, detailsId = target, page = 1, scroll = 0;
                     else if (pick == TAKE_OUT && opened >= 0) folders[opened].ids.erase(target), save(), rebuild("");
-                    else if (t >= 0 && pick == RENAME) {
+                    else if (chosenGame && pick == RENAME) {
                         std::string name = cleanName(keyboard(pads.active, tr("New name", "Новое название"), present));
                         FILE *f = name.empty() ? 0 : fopen(NAMES, "a");
                         if (f) {
                             fprintf(f, "%s=%s\n", target.c_str(), name.c_str()), fclose(f);
                             for (auto &g : all)
                                 if (g.id == target) g.name = name;
-                            rebuild(target);
+                            rebuild(page == 6 && !games.empty() ? std::string(games[sel].id) : target);
                         }
                         prev = ~0u, clockSeen = ::time(0);
-                    } else if (t >= 0 && pick == DELETE) {
+                    } else if (chosenGame && pick == DELETE) {
                         rows = {{tr("No, keep it", "Нет, оставить"), CANCEL},
-                                {tr("Yes, delete ", "Да, удалить ") + ui::clip(games[t].name, 32), DELETE_YES}};
+                                {tr("Yes, delete ", "Да, удалить ") + ui::clip(chosenGame->name, 32), DELETE_YES}};
                         item = 0;
-                    } else if (t >= 0 && pick == DELETE_YES) {
+                    } else if (chosenGame && pick == DELETE_YES) {
                         if (uninstall(target)) {
                             for (int i = 0; i < (int)all.size(); i++)
                                 if (all[i].id == target) {
@@ -665,17 +686,9 @@ int main() {
                 const char *now = activeHen();
                 if (strcmp(now, hen)) hen = now, free((void *)ui::logo), ui::logo = henLogo(hen), dirty = 2;
             }
-            if (cross && focus == 4 && !strcmp(hen, "nexHEN")) {
-                openSettings(user,
-                    "pssettings:play?mode=settings&function=nexhen_toolbox");
-            }
-            else if (cross && focus == 4 && !strcmp(hen, "GoldHEN")) {
-                openSettings(user,
-                    "pssettings:play?mode=settings&function=goldhen_menu");
-            }
-            else if (cross && focus == 4) {
-                openSettings(user);
-            }
+            if (cross && focus == 4 && !strcmp(hen, "nexHEN")) // page name from nexHEN's source
+                openSettings(user, "pssettings:play?mode=settings&function=nexhen_toolbox");
+            else if (cross && focus == 4) openSettings(user); // GoldHEN is the first item there
             else if (cross && focus == 5) // this app's own settings
                 rows = {{redirect ? tr("Pin main menu: On", "Зафиксировать главное меню: вкл")
                           : tr("Pin main menu: Off", "Зафиксировать главное меню: выкл"), REDIRECT},
@@ -694,7 +707,7 @@ int main() {
                         {tr("Restart", "Перезагрузить"), RESTART}, {tr("Cancel", "Отмена"), CANCEL}},
                 item = 3, powerMenu = true, dirty = 2;
             else if (cross && (focus == 9 || focus == 10) && !games.empty() && counts[sel] < 0)
-                detailsId = games[sel].id, page = focus == 9 ? 1 : 2, scroll = 0, dirty = 2;
+                detailsFrom = 0, detailsId = games[sel].id, page = focus == 9 ? 1 : 2, scroll = 0, dirty = 2;
             else if ((down & ORBIS_PAD_BUTTON_OPTIONS) || (cross && focus == 1 && !games.empty())) {
                 rows.clear(), item = 0, dirty = 2, powerMenu = false;
                 menuAtDots = cross && focus == 1;
@@ -915,9 +928,13 @@ int main() {
         else if (page == 6) lib.draw(fb, face, base, all, apps, running, status);
         else if (page == 3) drawLibrary(fb, face, base, totals, all, libRow, libTop);
         else if (page == 4) drawDetails(fb, face, base, libGame, libDetails, scroll, 2);
-        else if (page && !games.empty())
-            drawDetails(fb, face, base, games[sel], cache.count(detailsId) ? cache[detailsId] : noDetails, scroll, page,
+        else if (page) {
+            ui::Game shownGame = {detailsId, "", "", 0};
+            for (auto &g : all)
+                if (g.id == detailsId) shownGame = g;
+            drawDetails(fb, face, base, shownGame, cache.count(detailsId) ? cache[detailsId] : noDetails, scroll, page,
                         !cache.count(detailsId));
+        }
         else {
             std::string played; // for the pill on the home screen; games only
             if (title && !apps.count(games[sel].id))
@@ -940,7 +957,9 @@ int main() {
             for (auto &row : rows) labels.push_back(row.first);
             int below = (focus == 12 ? 750 : 880) - (80 + 70 * (int)rows.size()); // above the arc, beside "..." or the tile
             if (below < 20) below = 20;
-            ui::panel(fb, face, labels, item, powerMenu ? 1300 : focus == 12 ? 700 : 500, powerMenu ? 130 : menuAtDots || focus == 12 ? below : 160);
+            if (page == 6)
+                ui::panel(fb, face, labels, item, 720 + lib.cell % 6 * 220, 180);
+            else ui::panel(fb, face, labels, item, powerMenu ? 1300 : focus == 12 ? 700 : 500, powerMenu ? 130 : menuAtDots || focus == 12 ? below : 160);
         }
         uint32_t *screen = (uint32_t *)scene->frameBuffers[scene->activeFrameBufferIdx];
         if (((uintptr_t)screen & 15) == 0) { // past the cache: the video memory is only written

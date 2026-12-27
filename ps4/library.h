@@ -70,6 +70,12 @@ struct Library {
         for (size_t i = 0; i < sized.size(); i++) list[i] = sized[i].second;
         return list;
     }
+    // the title under the frame in the grid, or NULL
+    const ui::Game *selected(const std::vector<ui::Game> &all, const std::set<std::string> &apps) {
+        if (zone != 1) return 0;
+        const auto &l = items(all, apps);
+        return cell < (int)l.size() ? l[cell] : 0;
+    }
     // handles the pad; returns the title to start, or ""; "close" is set on leaving
     std::string input(unsigned down, const std::vector<ui::Game> &all, const std::set<std::string> &apps, bool &close) {
         const bool up = down & ORBIS_PAD_BUTTON_UP, dn = down & ORBIS_PAD_BUTTON_DOWN;
@@ -122,6 +128,8 @@ struct Library {
         using namespace ui;
         memcpy(fb, base, W * H * 4);
         const auto &list = items(all, apps);
+        if (cell >= (int)list.size()) cell = list.empty() ? 0 : list.size() - 1; // a title was deleted
+        if (top > cell / 6) top = cell / 6;
         text(fb, f, 48, 96, 100, tr("Library", "Библиотека"), 0xffffff, 255);
         text(fb, f, 26, 98, 150, status, 0xffffff, 220);
         const char *names[3] = {tr("All", "Все"), tr("Games", "Игры"), tr("Apps", "Приложения")};

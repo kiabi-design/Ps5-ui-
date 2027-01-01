@@ -8,6 +8,7 @@
 #include "menu.h"
 #include "extra.h"
 #include "details.h"
+#include "battery.h"
 #include "dash.h"
 #include "sfx.h"
 #include "theme.h"
@@ -21,6 +22,15 @@
 #include "hen.h"
 #include "clock.h"
 #include "update.h"
+#include "notes.h"
+#include "downloads.h"
+#include "sysnotes.h"
+#include "applist.h"
+static void listedTitles(std::vector<std::pair<std::string, std::string>> &out) {
+    pthread_mutex_lock(&trophyLock); // SQLite is used by one thread at a time
+    applist::read(out);
+    pthread_mutex_unlock(&trophyLock);
+}
 #include "updatepage.h"
 #include "favorites.h"
 #include "pads.h"
@@ -100,7 +110,10 @@ int main() {
     int tab = 0, opened = -1;         // index of the open folder
     bool limited = false;             // the home row shows HOME_TILES at most
     sceCommonDialogInitialize();
+    webtheme::preload("/app0/assets/");
+    batt::load("/app0/assets/battery/");
     art::load("/app0/assets/trophies/"); // before the jailbreak changes what /app0 means
+    notes::cup = art::draw;
     sfx::start("/app0/assets/sounds/");
     bool root = jailbreak();
     if (root) consoleLanguage(); // before titles and menus are read
@@ -114,12 +127,19 @@ int main() {
     uint64_t checked = 0;
     if (root) lncReady();
     if (root) {
+        moreTitles = listedTitles;
         all = loadGames(apps);
         folders = loadFolders();
         limited = access(HOME_LIMIT, F_OK) == 0;
         favorites = loadFavorites();
         applyNames(all);
-        noteNew(all, externalPresent());
+        notes::load();
+        sysnotes::refresh(user); // no other thread uses SQLite yet
+        if (!applist::problem.empty())
+            notes::add(notes::OTHER, tr("Disc and external games may be missing", "Игры с диска и внешнего диска могут не показаться"), applist::problem);
+        std::vector<std::string> added;
+        noteNew(all, externalPresent(), &added);
+        for (auto &name : sysnotes::works ? std::vector<std::string>() : added) notes::add(notes::INSTALLED, name, tr("Installed, ready to play", "Установлено, можно играть"));
         sortRecent(all);
     }
     const char *hen = activeHen();
@@ -209,7 +229,7 @@ int main() {
     static Wallpaper wall;
     std::string loaded; // id of the wallpaper on screen
     static Gallery gallery;
-    if (root) useTheme(THEME_FILE);
+    if (root) useTheme(THEME_FILE), webtheme::restore();
     ui::compose(base, 0);
     int sel = 0, frame = 0, dirty = 2;
     float pos = 0, speed = 0;
@@ -331,6 +351,7 @@ int main() {
         if (root && access(GO_HOME, F_OK) == 0) { // PS pressed here: back to the first title
             unlink(GO_HOME);
             if (page == 5) gallery.close();
+            if (notes::open) notes::close();
             page = 0, item = -1, picking = patching = false, status = "";
             if (opened >= 0) opened = -1, rebuild("");
             focus = 0, sel = 0, dirty = 2; // the newest tile, folder or not
@@ -340,6 +361,17 @@ int main() {
         {
             OrbisPadData d = pads.read();
             if (pads.count != padCount) padCount = pads.count, dirty = 2;
+            batt::pads = padCount;
+            for (int i = 0; i < 2; i++) batt::users[i] = i < padCount ? pads.who[i] : -1;
+            {   // start reading once there is access; redraw only on a change or a blink
+                static bool reading = false;
+                static unsigned seen = 0;
+                static int phase = 0;
+                if (root && !reading) reading = true, batt::listener = downloads::feed, batt::start(), downloads::start();
+                const unsigned now = batt::changes;
+                const int flash = batt::blink(sceKernelGetProcessTime());
+                if (now != seen || flash != phase) seen = now, phase = flash, dirty = 2;
+            }
             // left stick works like the d-pad (dominant direction only)
             int sx = d.leftStick.x - 128, sy = d.leftStick.y - 128;
             if (d.connected && abs(sx) > 70 && abs(sx) >= abs(sy))
@@ -355,6 +387,7 @@ int main() {
             unsigned arrows = picking || patching || page ? ORBIS_PAD_BUTTON_UP | ORBIS_PAD_BUTTON_DOWN : ORBIS_PAD_BUTTON_LEFT | ORBIS_PAD_BUTTON_RIGHT;
             if (page == 5 || page == 6 || page == 8) arrows = ORBIS_PAD_BUTTON_UP | ORBIS_PAD_BUTTON_DOWN | ORBIS_PAD_BUTTON_LEFT | ORBIS_PAD_BUTTON_RIGHT;
             if (offer && !page && item < 0 && !picking && !patching) arrows = ORBIS_PAD_BUTTON_UP | ORBIS_PAD_BUTTON_DOWN;
+            if (notes::open) arrows = ORBIS_PAD_BUTTON_UP | ORBIS_PAD_BUTTON_DOWN;
             unsigned held = d.buttons & arrows;
             if (down & held) repeat = sceKernelGetProcessTime() + 350000;
             else if (held && sceKernelGetProcessTime() >= repeat) down |= held, repeat = sceKernelGetProcessTime() + 100000;
@@ -365,6 +398,31 @@ int main() {
             const std::vector<int> wasAt = where();
             const int wasItem = item, wasFocus = focus, wasFolder = opened, wasIconMenu = icons.menu;
             const int wasScreen = picking || patching ? 1 : page == 4 ? 2 : page ? 1 : 0; // depth
+            if (notes::open) { // the panel owns the pad
+                if (down) dirty = 2;
+                if (!notes::doomed.empty()) { // "delete?": up and down choose, X answers
+                    if (down & (ORBIS_PAD_BUTTON_UP | ORBIS_PAD_BUTTON_DOWN)) notes::yes = !notes::yes;
+                    if (down & ORBIS_PAD_BUTTON_CROSS) notes::answer(notes::yes);
+                    else if (down & ORBIS_PAD_BUTTON_CIRCLE) notes::answer(false);
+                } else if (notes::menu >= 0) {
+                    if (down & ORBIS_PAD_BUTTON_UP) notes::moveMenu(-1);
+                    if (down & ORBIS_PAD_BUTTON_DOWN) notes::moveMenu(1);
+                    if (down & ORBIS_PAD_BUTTON_CROSS) notes::choose();
+                    else if (down & (ORBIS_PAD_BUTTON_CIRCLE | ORBIS_PAD_BUTTON_OPTIONS)) notes::menu = -1;
+                } else {
+                    if (down & ORBIS_PAD_BUTTON_UP) notes::move(-1);
+                    if (down & ORBIS_PAD_BUTTON_DOWN) notes::move(1);
+                    if (down & ORBIS_PAD_BUTTON_CROSS) notes::pick();
+                    if (down & ORBIS_PAD_BUTTON_SQUARE) notes::removeChosen();
+                    if (down & ORBIS_PAD_BUTTON_TRIANGLE) notes::removeAll();
+                    if (down & ORBIS_PAD_BUTTON_OPTIONS) notes::openMenu();
+                    if (down & (ORBIS_PAD_BUTTON_CIRCLE | ORBIS_PAD_BUTTON_TOUCH_PAD)) notes::close();
+                }
+                down = 0;
+            } else if ((down & ORBIS_PAD_BUTTON_TOUCH_PAD) && !page && item < 0 && !picking && !patching && !offer) {
+                if (root && !pthread_mutex_trylock(&trophyLock)) sysnotes::refresh(user), pthread_mutex_unlock(&trophyLock);
+                notes::show(), dirty = 2, down = 0;
+            }
             if (offer && !page && item < 0 && !picking && !patching) { // the pop-up owns the pad
                 if (down & ORBIS_PAD_BUTTON_CROSS) {
                     offer = false, page = 7, notesScroll = 0, dirty = 2;
@@ -433,7 +491,26 @@ int main() {
                 if (down) dirty = 2;
                 down = 0;
             }
-            if (page == 5) { // theme pictures
+            if (page == 5) { // theme pictures and custom themes
+                if (down & (ORBIS_PAD_BUTTON_L1 | ORBIS_PAD_BUTTON_R1)) {
+                    const int to = down & ORBIS_PAD_BUTTON_R1 ? 1 : 0;
+                    if (to != gallery.section) gallery.section = to, dirty = 2;
+                }
+                if (gallery.section) { // cards: the usual look and the custom themes
+                    const int was = gallery.custom;
+                    if ((down & ORBIS_PAD_BUTTON_LEFT) && gallery.custom > 0) gallery.custom--;
+                    if ((down & ORBIS_PAD_BUTTON_RIGHT) && gallery.custom < webtheme::THEMES) gallery.custom++;
+                    if (was != gallery.custom) dirty = 2;
+                    if ((down & ORBIS_PAD_BUTTON_CROSS) && wall.state == 0) { // no background is being made right now
+                        if (webtheme::set(gallery.custom)) {
+                            loaded = "", wall.forget();
+                            ui::compose(base, 0);
+                            if (gallery.custom) page = 0, focus = 0, gallery.close();
+                        } else notify(tr("The theme cannot be loaded", "Не удалось загрузить тему"));
+                        dirty = 2;
+                    }
+                    down &= ORBIS_PAD_BUTTON_CIRCLE;
+                }
                 int at = gallery.row;
                 if (down & ORBIS_PAD_BUTTON_LEFT) gallery.move(-1);
                 if (down & ORBIS_PAD_BUTTON_RIGHT) gallery.move(1);
@@ -441,6 +518,7 @@ int main() {
                 if (down & ORBIS_PAD_BUTTON_DOWN) gallery.move(4);
                 if (at != gallery.row) dirty = 2;
                 if ((down & ORBIS_PAD_BUTTON_CROSS) && themeJob.state == 0) {
+                    webtheme::set(0); // a picture replaces a custom theme
                     themeJob.start(gallery.files[gallery.row]);
                     dirty = 2;
                 }
@@ -848,7 +926,8 @@ int main() {
             } else notify(tr("This picture cannot be opened", "Не удалось открыть картинку"));
             dirty = 2;
         }
-        if (resting && themeJob.state == 0 && !games.empty() && loaded != games[sel].id) {
+        // a custom theme shows its own picture: reading the game's one would only slow the row down
+        if (resting && !ui::web.on && themeJob.state == 0 && !games.empty() && loaded != games[sel].id) {
             if (const uint32_t *kept = wall.find(games[sel].id))
                 memcpy(base, kept, sizeof(base)), loaded = games[sel].id, dirty = 2;
             else if (wall.state == 0) wall.request(games[sel]);
@@ -902,7 +981,10 @@ int main() {
                     if (installs.apps.count(g.id)) apps.insert(g.id);
                     all.push_back(g);
                 }
-                noteNew(all, externalPresent());
+                std::vector<std::string> added;
+                noteNew(all, externalPresent(), &added);
+                for (auto &name : sysnotes::works ? std::vector<std::string>() : added) notes::add(notes::INSTALLED, name, tr("Installed, ready to play", "Установлено, можно играть"));
+                if (notes::open) dirty = 2;
                 sortRecent(all);
                 rebuild(keep), scanning = false, checked = 0;
             }
@@ -938,6 +1020,8 @@ int main() {
                 updateInfo = std::string(tr("update check failed ", "обновления не проверены ")) + code;
                 release.failed = code;
             } else if (update.newer()) {
+                const std::string note = std::string(tr("Version ", "Версия ")) + update.latest;
+                if (!notes::has(notes::UPDATE, note)) notes::add(notes::UPDATE, tr("Orbita update available", "Есть обновление Orbita"), note);
                 updateInfo = tr("new version ", "доступна версия ") + update.latest;
                 status = std::string(tr("Update available: version ", "Доступно обновление: версия ")) + update.latest +
                          tr("  (Settings, then Orbita)", "  (Настройки, затем Орбита)");
@@ -960,7 +1044,38 @@ int main() {
             }
             dirty = 2;
         }
-        if (totalsLoader.state == 2) totals = totalsLoader.out, totalsReady = true, totalsLoader.state = 0, dirty = 2;
+        if (totalsLoader.state == 2) {
+            totals = totalsLoader.out, totalsReady = true, totalsLoader.state = 0, dirty = 2;
+            if (totals.all > 0) {
+                std::vector<std::pair<std::string, std::string>> earned, fresh;
+                std::map<std::string, std::string> game;
+                for (auto &set : totals.sets)
+                    for (auto &t : set.trophies)
+                        if (t.unlocked) earned.push_back({set.np + "|" + t.name, t.name}), game[set.np + "|" + t.name] = set.name;
+                notes::newTrophies(earned, "/user/data/ifps5_trophies_seen.txt", fresh);
+                for (size_t i = 0; !sysnotes::works && i < fresh.size() && i < 10; i++)
+                    notes::add(notes::TROPHY, fresh[i].second, std::string(tr("Trophy earned · ", "Трофей получен · ")) + game[fresh[i].first]);
+            }
+        }
+        // look for new trophies at start and after games were opened or closed
+        static int trophiesSeen = 0;
+        if (root && resting && totalsLoader.state == 0 && trophiesSeen != trophyGen)
+            trophiesSeen = trophyGen, totalsLoader.request(user, all);
+        {   // a controller that is running low, once until it is charged again
+            static bool told[2] = {false, false};
+            for (int i = 0; i < 2 && i < batt::pads; i++) {
+                const int v = batt::packed[i];
+                if (!v) continue;
+                const int level = v / 2 - 1;
+                if ((v & 1) || level > 25) told[i] = false;
+                else if (level <= 20 && !told[i] && root) {
+                    told[i] = true;
+                    notes::add(notes::BATTERY, std::string(tr("Controller ", "Геймпад ")) + std::to_string(i + 1) + tr(" is low", " разряжается"),
+                               tr("Connect the cable", "Подключите кабель"));
+                    dirty = 2;
+                }
+            }
+        }
         if (dash != (focus == 11)) { // 0.3 s up or down
             dash += (focus == 11 ? dt : -dt) / 0.3f;
             dash = dash > 1 ? 1 : dash < 0 ? 0 : dash;
@@ -992,6 +1107,21 @@ int main() {
         if (loader.state == 0 && resting && !games.empty() && counts[sel] < 0 && !cache.count(games[sel].id))
             loader.request(games[sel], user);
         if (page == 5 && gallery.pump()) dirty = 2;
+        {   // the panel follows the downloads; the PS4's notifications are read again every ten seconds
+            static unsigned seen = 0;
+            static uint64_t read = 0;
+            static bool card = false;
+            downloads::watching = notes::open;
+            if (notes::open && seen != downloads::changes) seen = downloads::changes, dirty = 2;
+            if (root && resting && time - read > 10000000 && !pthread_mutex_trylock(&trophyLock)) {
+                read = time;
+                const int had = notes::unread();
+                sysnotes::refresh(user);
+                pthread_mutex_unlock(&trophyLock);
+                if (notes::open || had != notes::unread()) dirty = 2;
+            }
+            if (card != notes::bannerOn()) card = !card, dirty = 2;
+        }
         if (!dirty) { sceKernelUsleep(16000); continue; }
         dirty--;
         if (games.empty() || !cache.count(games[sel].id)) card1.clear(), card2.clear(), percent = -1, cardId.clear();
@@ -1032,6 +1162,15 @@ int main() {
                                              : std::to_string(playSeconds / 60) + tr("m", " мин");
             ui::draw(fb, face, games, counts, opened >= 0 ? folders[opened].name : "", sel, pos, base, status, focus, tab,
                      running, hen, fade, card1, card2, percent, dash > favUp ? dash : favUp, played);
+            if (ui::web.on) { // over the home screen: its own silk; over widgets: silk at the edges only
+                if (dash > 0 || favUp > 0 || games.empty())
+                    ui::lay(fb, ui::web.edges, 0, 0, ui::W, ui::H, 255);
+                else {
+                    ui::layRows(fb, ui::web.home, 0, 420, 255);
+                    ui::layRows(fb, ui::web.home, 420, ui::H, fade);
+                }
+            }
+            batt::drawTop(fb, face, batt::blink(sceKernelGetProcessTime()));
             if (dash > 0) {
                 drawDash(fb, face, totals, totalsReady, padCount, dash);
                 drawPlayTime(fb, face, title ? games[sel].name : "",
@@ -1042,6 +1181,7 @@ int main() {
                 drawFavorites(fb, face, favoriteRow(favorites, all, middle), favPos, running, favUp);
             }
         }
+        if (ui::web.on && (page || picking || patching)) ui::lay(fb, ui::web.edges, 0, 0, ui::W, ui::H, 255); // every other screen
         if (item >= 0) {
             std::vector<std::string> labels;
             for (auto &row : rows) labels.push_back(row.first);
@@ -1052,6 +1192,14 @@ int main() {
             else ui::panel(fb, face, base, labels, item, powerMenu ? 1300 : focus == 12 ? 700 : 500, powerMenu ? 130 : menuAtDots || focus == 12 ? below : 160);
         }
         if (offer && !page && item < 0 && !picking && !patching) drawOffer(fb, face, release, offerScroll);
+        if (!page && !picking && !patching && dash <= 0 && favUp <= 0) notes::drawUnread(fb);
+        if (notes::open) {
+            std::vector<Task> running = downloads::tasks();
+            for (auto &t : running)
+                for (auto &g : all)
+                    if (g.id == t.title) t.name = g.name;
+            notes::draw(fb, face, running, all, sysnotes::problem);
+        } else if (notes::bannerOn() && !page && item < 0) notes::drawBanner(fb, face, all);
         if (iconJob.state != 0) drawIconJob(fb, face, base, iconJob);
         uint32_t *screen = (uint32_t *)scene->frameBuffers[scene->activeFrameBufferIdx];
         if (((uintptr_t)screen & 15) == 0) { // past the cache: the video memory is only written

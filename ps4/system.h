@@ -82,7 +82,13 @@ static bool saveLncPlace(char *what, size_t room) { // "module init launch", als
     }
     return false;
 }
+// false only when the list of apps can be read and Orbita is not in it (it was deleted)
+static bool appInstalled() {
+    return access("/user/app/" APP_ID "/app.pkg", F_OK) == 0 ||
+           access("/mnt/ext0/user/app/" APP_ID "/app.pkg", F_OK) == 0 || access("/user/app", F_OK) != 0;
+}
 static int launch(const char *id) {
+    if (!strcmp(id, APP_ID) && !appInstalled()) return 0; // nothing to open, and no error on screen
     struct { uint32_t sz; int user, opt; uint64_t crash; int flag; } p = {sizeof(p), 0, 0, 0, 2};
     lncReady();
     sceUserServiceGetForegroundUser(&p.user);

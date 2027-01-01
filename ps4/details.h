@@ -123,6 +123,7 @@ static void drawDetails(uint32_t *fb, FT_Face f, const uint32_t *base, const ui:
     using namespace ui;
     memcpy(fb, base, W * H * 4);
     tile(fb, 96, 80, 220, 32, g.icon);
+    webOn(fb, 96, 80, 220);
     text(fb, f, 60, 352, 180, clip(g.name, 48), 0xffffff, 255);
     text(fb, f, 28, 354, 232, g.id, 0xffffff, 160);
     rrect(fb, 96, 340, 1728, 660, 28, 0x000000, 130);

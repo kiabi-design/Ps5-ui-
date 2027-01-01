@@ -73,6 +73,7 @@ static void drawFavorites(uint32_t *fb, FT_Face f, const std::vector<const ui::G
         int s = 100 + (int)(12 * k), x = W / 2 + (int)(rel * 152) - s / 2, y = (int)favoriteArc(d) - s / 2 + rise;
         if (k > 0.5f) tileGlow(fb, x - 4, y - 4, s + 8, 26, (int)(alpha * k), iconStyle);
         tile(fb, x, y, s, 22, row[i]->icon, alpha);
+            webOn(fb, x, y, s, alpha);
         if (running.count(row[i]->id)) { // green dot: this app is open
             rrect(fb, x + s - 22, y - 6, 28, 28, 14, 0xffffff, alpha);
             rrect(fb, x + s - 18, y - 2, 20, 20, 10, 0x2ecc71, alpha);

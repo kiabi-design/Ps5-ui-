@@ -36,28 +36,30 @@ static bool goldhenActive() {
 // nexHEN first: started on top of GoldHEN it leaves GoldHEN's system calls in place
 static const char *activeHen() { return nexhenActive() ? "nexHEN" : goldhenActive() ? "GoldHEN" : "HEN"; }
 
-// 44x44 ARGB logo for the top button; a file in /data/orbita replaces the built-in one. NULL if none
+// 56x56 ARGB logo for the top button; a file in /data/orbita replaces the built-in one. NULL if none
 static uint32_t *henLogo(const std::string &hen) {
     std::string file = hen == "nexHEN" ? "nexhen.png" : hen == "GoldHEN" ? "goldhen.png" : "";
     if (file.empty()) return 0;
     int w, h, c;
     unsigned char *p = stbi_load(("/data/orbita/" + file).c_str(), &w, &h, &c, 4);
     if (!p && hen == "nexHEN") p = stbi_load_from_memory(NEXHEN_PNG, sizeof(NEXHEN_PNG), &w, &h, &c, 4);
+    if (!p && hen == "GoldHEN") p = stbi_load_from_memory(GOLDHEN_PNG, sizeof(GOLDHEN_PNG), &w, &h, &c, 4);
     if (!p) return 0;
-    uint32_t *out = (uint32_t *)calloc(44 * 44, 4);
+    uint32_t *out = (uint32_t *)calloc(56 * 56, 4);
     int side = w > h ? w : h; // keep the proportions
-    for (int y = 0; out && y < 44; y++)
-        for (int x = 0; x < 44; x++) { // average the source pixels under each target pixel
+    if (hen == "nexHEN") side = side * 56 / 44; // its square picture keeps the size it had
+    for (int y = 0; out && y < 56; y++)
+        for (int x = 0; x < 56; x++) { // average the source pixels under each target pixel
             unsigned sum[4] = {0}, n = 0;
-            for (int sy = y * side / 44 - (side - h) / 2, ey = sy + (side + 43) / 44; sy < ey; sy++)
-                for (int sx = x * side / 44 - (side - w) / 2, ex = sx + (side + 43) / 44; sx < ex; sx++, n++) {
+            for (int sy = y * side / 56 - (side - h) / 2, ey = sy + (side + 55) / 56; sy < ey; sy++)
+                for (int sx = x * side / 56 - (side - w) / 2, ex = sx + (side + 55) / 56; sx < ex; sx++, n++) {
                     if (sx < 0 || sy < 0 || sx >= w || sy >= h) continue;
                     unsigned char *s = p + ((size_t)sy * w + sx) * 4;
                     for (int k = 0; k < 3; k++) sum[k] += s[k] * s[3];
                     sum[3] += s[3];
                 }
             if (sum[3])
-                out[y * 44 + x] = (uint32_t)(sum[3] / n) << 24 | (sum[0] / sum[3]) << 16 | (sum[1] / sum[3]) << 8 | sum[2] / sum[3];
+                out[y * 56 + x] = (uint32_t)(sum[3] / n) << 24 | (sum[0] / sum[3]) << 16 | (sum[1] / sum[3]) << 8 | sum[2] / sum[3];
         }
     stbi_image_free(p);
     return out;

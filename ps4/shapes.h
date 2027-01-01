@@ -8,7 +8,7 @@
 #include <algorithm>
 
 namespace shapes {
-const int COUNT = 18;
+const int SIMPLE = 18, COUNT = SIMPLE + 7; // the detailed frames come last (ornate.h)
 
 struct Point { float x, y; };
 typedef std::vector<Point> Outline; // in a square from -1 to 1, y goes down
@@ -19,7 +19,10 @@ static const char *const SHAPE_NAMES[COUNT][2] = { // English, Russian
     {"Superellipse", "Суперэллипс"}, {"Triangle", "Треугольник"},  {"Gamepad", "Геймпад"},
     {"Cyber", "Кибер"},              {"Vintage", "Винтаж"},        {"Gear", "Шестерня"},
     {"Capsule", "Капсула"},          {"Star", "Звезда"},           {"Sci-fi shard", "Осколок"},
-    {"Arch", "Арка"},                {"Cross", "Крест"},           {"Fragment", "Фрагмент"}};
+    {"Arch", "Арка"},                {"Cross", "Крест"},           {"Fragment", "Фрагмент"},
+    {"Rune stone", "Рунный камень"}, {"Skull and bones", "Череп и кости"}, {"Spider web", "Паучья сеть"},
+    {"Lava rift", "Лавовый разлом"}, {"Racing wheel", "Гоночное колесо"},  {"Blade throne", "Трон клинков"},
+    {"Smith's hammer", "Молот кузнеца"}};
 
 // every corner replaced by a short curve that starts "r" away from it
 static Outline rounded(const Outline &p, float r) {
@@ -120,10 +123,9 @@ struct Stamp {
     float fitX = 0, fitY = 0, fitSide = 1; // the largest square inside the frame: nothing is cut off there
 };
 static float clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
-static Stamp stamp(int shape, int n) {
-    Stamp s;
-    s.n = n;
-    s.cover.assign((size_t)n * n, 0), s.art.assign((size_t)n * n, 0), s.frame.assign((size_t)n * n, 0);
+// the outline with a thin metal frame
+static void paintSimple(Stamp &s, int shape) {
+    const int n = s.n;
     const Outline o = outline(shape);
     const float half = n / 2.f, scale = half - 1;
     const int points = o.size();
@@ -158,7 +160,6 @@ static Stamp stamp(int shape, int n) {
     const bool warm = shape == 10 || shape == 15;
     const uint32_t dark = warm ? 0x6a5636 : 0x4a5568, light = warm ? 0xf6e3bc : 0xeef3fa, edge = 0x161b26;
     const float unit = n / 220.f, width = 4.5f * unit, line = 1.8f * unit; // only an edge: the picture is what matters
-    int minX = n, minY = n, maxX = -1, maxY = -1;
     for (int j = 0; j < n; j++)
         for (int i = 0; i < n; i++) {
             const size_t at = (size_t)j * n + i;
@@ -176,8 +177,19 @@ static Stamp stamp(int shape, int n) {
             c = blend(c, glow, clamp01((in + line) / unit + .5f));         // the coloured light next to the picture
             const float amount = art;
             s.cover[at] = (uint8_t)(cover * 255 + .5f), s.art[at] = (uint8_t)(amount * 255 + .5f), s.frame[at] = c;
-            if (art > .5f) minX = std::min(minX, i), maxX = std::max(maxX, i), minY = std::min(minY, j), maxY = std::max(maxY, j);
         }
+}
+#include "ornate.h"
+static Stamp stamp(int shape, int n) {
+    Stamp s;
+    s.n = n;
+    s.cover.assign((size_t)n * n, 0), s.art.assign((size_t)n * n, 0), s.frame.assign((size_t)n * n, 0);
+    if (shape < SIMPLE) paintSimple(s, shape);
+    else ornate::paint(s, shape - SIMPLE);
+    int minX = n, minY = n, maxX = -1, maxY = -1; // where the picture shows
+    for (int j = 0; j < n; j++)
+        for (int i = 0; i < n; i++)
+            if (s.art[(size_t)j * n + i] > 127) minX = std::min(minX, i), maxX = std::max(maxX, i), minY = std::min(minY, j), maxY = std::max(maxY, j);
     if (maxX < 0) minX = minY = 0, maxX = maxY = n - 1;
     const float w = maxX - minX + 1, h = maxY - minY + 1;
     s.side = w > h ? w : h;

@@ -13,7 +13,7 @@ VER=$(printf '%02d.%02d' "$((10#${BASH_REMATCH[1]}))" "$((10#${BASH_REMATCH[2]})
 UPDATE_REPO="${UPDATE_REPO:-${GITHUB_REPOSITORY:-kiabi-design/Ps5-ui-}}"
 [[ "$UPDATE_REPO" =~ ^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$ ]] || UPDATE_REPO=""
 export DOTNET_SYSTEM_GLOBALIZATION_INVARIANT=1
-rm -rf "$B"; mkdir -p "$B"/{obj,sce_sys/about,sce_module,assets/fonts,assets/buttons,assets/trophies,assets/sounds,daemon,payload,Media}
+rm -rf "$B"; mkdir -p "$B"/{obj,sce_sys/about,sce_module,assets/fonts,assets/buttons,assets/trophies,assets/battery,assets/webtheme,assets/forest,assets/sounds,daemon,payload,Media}
 FLAGS="--target=x86_64-pc-freebsd12-elf -fPIC -funwind-tables -O3 -march=btver2 -DGRAPHICS_USES_FONT -isysroot $T -isystem $T/include/c++/v1 -isystem $T/include -I$B/obj -I$T/samples/_common -idirafter $ROOT/include"
 printf '#define APP_VERSION "%s"\n#define UPDATE_REPO "%s"\n' "$APP_VERSION" "$UPDATE_REPO" > "$B/obj/version.h"
 # same class, members made public so the app can write to the framebuffer directly
@@ -41,6 +41,9 @@ cp "$ROOT/App-Media-Assets/Media/jb.prx" Media/
 cp "$ROOT"/App-Media-Assets/assets/buttons/btn_{l1,r1,X,sq,tri,options}.png assets/buttons/
 cp "$ROOT"/App-Media-Assets/assets/trophies/*.png assets/trophies/
 cp "$ROOT"/App-Media-Assets/assets/sounds/*.pcm assets/sounds/
+cp "$ROOT"/App-Media-Assets/assets/battery/*.png assets/battery/
+cp "$ROOT"/App-Media-Assets/assets/webtheme/* assets/webtheme/
+cp "$ROOT"/App-Media-Assets/assets/forest/* assets/forest/
 S="$T/samples/hello_world"
 cp "$S/sce_sys/about/right.sprx" sce_sys/about/
 cp "$S/sce_module/"*.prx sce_module/
@@ -55,8 +58,8 @@ sfo CATEGORY Utf8 4 gde;              sfo CONTENT_ID Utf8 48 $CID
 sfo TITLE_ID Utf8 12 $TID;           sfo TITLE Utf8 128 "Orbita"
 sfo TITLE_08 Utf8 128 "Орбита"
 sfo TITLE_21 Utf8 128 "أوربيتا"
-"$BIN/create-gp4" -out pkg.gp4 --content-id=$CID --files "eboot.bin sce_sys/about/right.sprx sce_sys/param.sfo sce_sys/icon0.png sce_sys/icon0_08.png sce_module/libc.prx sce_module/libSceFios2.prx assets/fonts/default.ttf daemon/daemon.self payload/autostart.bin Media/jb.prx $(ls assets/buttons/*.png assets/trophies/*.png assets/sounds/*.pcm | tr '\n' ' ')"
-sed -i 's,<rootdir>,<rootdir><dir targ_name="daemon" /><dir targ_name="payload" /><dir targ_name="Media" />,;s,<dir targ_name="assets">,&<dir targ_name="buttons" /><dir targ_name="trophies" /><dir targ_name="sounds" />,' pkg.gp4
+"$BIN/create-gp4" -out pkg.gp4 --content-id=$CID --files "eboot.bin sce_sys/about/right.sprx sce_sys/param.sfo sce_sys/icon0.png sce_sys/icon0_08.png sce_module/libc.prx sce_module/libSceFios2.prx assets/fonts/default.ttf daemon/daemon.self payload/autostart.bin Media/jb.prx $(ls assets/buttons/*.png assets/trophies/*.png assets/battery/*.png assets/webtheme/* assets/forest/* assets/sounds/*.pcm | tr '\n' ' ')"
+sed -i 's,<rootdir>,<rootdir><dir targ_name="daemon" /><dir targ_name="payload" /><dir targ_name="Media" />,;s,<dir targ_name="assets">,&<dir targ_name="buttons" /><dir targ_name="trophies" /><dir targ_name="sounds" /><dir targ_name="battery" /><dir targ_name="webtheme" /><dir targ_name="forest" />,' pkg.gp4
 "$BIN/PkgTool.Core" pkg_build pkg.gp4 .
 "$BIN/PkgTool.Core" pkg_validate $CID.pkg
 mv $CID.pkg "Orbita-$APP_VERSION.pkg"

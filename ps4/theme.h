@@ -4,6 +4,7 @@
 #include <dirent.h>
 #include <pthread.h>
 #include "games.h"
+#include "webtheme.h"
 #define THEME_FILE "/user/data/ifps5_theme.img" // a copy, so deleting the screenshot keeps the theme
 
 static uint32_t themePixels[ui::W * ui::H];
@@ -92,6 +93,7 @@ struct Gallery { // thumbnails are decoded one at a time in a thread
     std::vector<uint32_t *> thumbs; // freed by close()
     std::vector<bool> tried;
     int row = 0, top = 0; // selected entry, first visible line
+    int section = 0, custom = 0; // 0 pictures, 1 custom themes; the chosen card there
     std::atomic<int> state{0};
     int job = 0, jobVisit = 0, visit = 0;
     std::string jobPath;
@@ -117,6 +119,8 @@ struct Gallery { // thumbnails are decoded one at a time in a thread
         for (auto &f : found) files.push_back(f.second);
         thumbs.assign(files.size(), 0), tried.assign(files.size(), false);
         tried[0] = true, row = top = 0, visit++;
+        section = ui::web.on ? 1 : 0, custom = webtheme::current();
+        webtheme::readThumbs();
     }
     void move(int by) {
         if (row + by >= 0 && row + by < (int)files.size()) row += by;
@@ -144,11 +148,48 @@ struct Gallery { // thumbnails are decoded one at a time in a thread
         return arrived;
     }
 };
-static void drawGallery(uint32_t *fb, FT_Face f, const uint32_t *base, const Gallery &g) {
+// the two sections at the top of the theme page
+static void drawSections(uint32_t *fb, FT_Face f, int section) {
+    using namespace ui;
+    const char *name[2] = {tr("Pictures", "Картинки"), tr("Custom themes", "Кастомные темы")};
+    int x = 560;
+    x = icon(fb, f, 0, x, 62);
+    for (int i = 0; i < 2; i++) {
+        const int w = width(f, 30, name[i]) + 56;
+        if (i == section) rrect(fb, x, 56, w, 56, 28, 0xffffff, 255);
+        text(fb, f, 30, x + 28, 94, name[i], i == section ? 0x10131c : 0xffffff, i == section ? 255 : 190);
+        x += w + 16;
+    }
+    icon(fb, f, 1, x, 62);
+}
+static void drawCustomThemes(uint32_t *fb, FT_Face f, const uint32_t *base, const Gallery &g) {
     using namespace ui;
     memcpy(fb, base, W * H * 4);
     text(fb, f, 48, 96, 100, tr("Theme", "Тема"), 0xffffff, 255);
+    text(fb, f, 28, 98, 150, tr("Themes that dress the whole screen", "Темы, которые оформляют весь экран"), 0xffffff, 170);
+    drawSections(fb, f, 1);
+    const char *name[3] = {tr("Usual look", "Обычный вид"), tr("Spider web", "Паутина"), tr("Forest", "Лес")};
+    for (int i = 0; i < 1 + webtheme::THEMES; i++) {
+        const int x = 96 + i * 443, y = 196;
+        if (i == g.custom) rrect(fb, x - 6, y - 6, THUMB_W + 12, THUMB_H + 12, 8, 0xffffff, 255);
+        rrect(fb, x, y, THUMB_W, THUMB_H, 0, 0x243a75, 255);
+        if (webtheme::thumb[i])
+            for (int j = 0; j < THUMB_H; j++) memcpy(fb + (y + j) * W + x, webtheme::thumb[i] + j * THUMB_W, THUMB_W * 4);
+        centered(fb, f, 30, x + THUMB_W / 2, y + THUMB_H + 48, name[i], 0xffffff, 255);
+        if (i == webtheme::current()) centered(fb, f, 24, x + THUMB_W / 2, y + THUMB_H + 86, tr("In use", "Сейчас выбрана"), 0x2ecc71, 255);
+    }
+    int x = icon(fb, f, 2, 96, 996);
+    x = text(fb, f, 28, x, 1028, tr("Apply", "Применить"), 0xffffff, 220) + 48;
+    x = icon(fb, f, 6, x, 996);
+    text(fb, f, 28, x, 1028, tr("Back", "Назад"), 0xffffff, 220);
+}
+static void drawGallery(uint32_t *fb, FT_Face f, const uint32_t *base, const Gallery &g) {
+    using namespace ui;
+    if (g.section) { drawCustomThemes(fb, f, base, g); return; }
+    memcpy(fb, base, W * H * 4);
+    text(fb, f, 48, 96, 100, tr("Theme", "Тема"), 0xffffff, 255);
     text(fb, f, 28, 98, 150, tr("For games and apps without their own background", "Для игр и приложений без своего фона"), 0xffffff, 170);
+    drawSections(fb, f, 0);
     for (int i = g.top * 4; i < g.top * 4 + 12 && i < (int)g.files.size(); i++) {
         int x = 96 + i % 4 * 443, y = 196 + (i / 4 - g.top) * 255;
         if (i == g.row) rrect(fb, x - 6, y - 6, THUMB_W + 12, THUMB_H + 12, 8, 0xffffff, 255);

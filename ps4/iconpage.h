@@ -5,7 +5,7 @@
 
 struct IconPage {
     enum Action { NONE, APPLY_ORBITA, APPLY_ALL, RESET, LEAVE };
-    static const int SHOWN = 10, COLUMNS = 6;
+    static const int SHOWN = 10, COLUMNS = 6, ROWS = 3; // rows of shapes on the screen
     int cursor = 0, zone = 1; // zone: 0 the reset button, 1 the shapes
     int menu = 0, row = 0;    // menu: 0 none, 1 where to apply, 2 are you sure
     Action asking = NONE;
@@ -16,6 +16,10 @@ struct IconPage {
     std::vector<uint32_t *> own;  // folder pictures made for it
     std::vector<const uint32_t *> art; // pictures of games for the grid of shapes
 
+    int firstRow() const { // the list scrolls so that the chosen shape stays in sight
+        const int rows = (shapes::COUNT + COLUMNS - 1) / COLUMNS, top = cursor / COLUMNS - 1;
+        return top < 0 ? 0 : top > rows - ROWS ? rows - ROWS : top;
+    }
     static int valid(int v) { return v >= 0 && v < shapes::COUNT ? v : -1; }
     void load() {
         int orbita = -1, ps4 = -1;
@@ -88,7 +92,8 @@ struct IconPage {
         if (left && cursor % COLUMNS) cursor--;
         if (right && cursor % COLUMNS < COLUMNS - 1 && cursor + 1 < shapes::COUNT) cursor++;
         if (up) cursor >= COLUMNS ? cursor -= COLUMNS : zone = 0;
-        if (dn && cursor + COLUMNS < shapes::COUNT) cursor += COLUMNS;
+        if (dn && cursor / COLUMNS < (shapes::COUNT - 1) / COLUMNS) // the last row may be short
+            cursor = cursor + COLUMNS < shapes::COUNT ? cursor + COLUMNS : shapes::COUNT - 1;
         if (down & ORBIS_PAD_BUTTON_SQUARE) preview = cursor, status.clear();
         if (ok) preview = cursor, status.clear(), menu = 1, row = 0;
         return NONE;
@@ -139,8 +144,11 @@ struct IconPage {
         }
 
         rrect(fb, 64, 446, 1792, 528, 28, 0x000000, 130);
-        for (int i = 0; i < shapes::COUNT; i++) {
-            const int x = 96 + i % COLUMNS * 288, y = 460 + i / COLUMNS * 168;
+        const int first = firstRow(), rows = (shapes::COUNT + COLUMNS - 1) / COLUMNS;
+        rrect(fb, 1836, 466, 8, 488, 4, 0xffffff, 40); // where in the list we are
+        rrect(fb, 1836, 466 + 488 * first / rows, 8, 488 * ROWS / rows, 4, 0xffffff, 170);
+        for (int i = first * COLUMNS; i < shapes::COUNT && i < (first + ROWS) * COLUMNS; i++) {
+            const int x = 96 + i % COLUMNS * 288, y = 460 + (i / COLUMNS - first) * 168;
             const bool on = zone == 1 && i == cursor;
             if (on) rrect(fb, x + 8, y, 272, 164, 22, 0xffffff, 70);
             shapeTile(fb, i, x + 89, y + 8, 110, art.empty() ? 0 : art[i % art.size()], 255, false);

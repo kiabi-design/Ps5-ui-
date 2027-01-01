@@ -98,6 +98,8 @@ static void scan(std::vector<ui::Game> &list, const char *apps, const std::strin
     }
     closedir(d);
 }
+// a second source of titles (see applist.h): adds (id, folder) pairs
+static void (*moreTitles)(std::vector<std::pair<std::string, std::string>> &) = 0;
 struct ScanJob {
     std::vector<ui::Game> *list;
     std::vector<char> app; // one flag per title
@@ -120,6 +122,13 @@ static std::vector<ui::Game> loadGames(std::set<std::string> &isapp) {
     std::vector<ui::Game> list;
     scan(list, "/user/app", "/user/appmeta/");
     scan(list, "/mnt/ext0/user/app", "/user/appmeta/external/");
+    std::set<std::string> seen; // one entry per title
+    for (size_t i = 0; i < list.size(); i++)
+        if (!seen.insert(list[i].id).second) list.erase(list.begin() + i--);
+    std::vector<std::pair<std::string, std::string>> more;
+    if (moreTitles) moreTitles(more);
+    for (auto &m : more) // external drive and disc titles without a folder of their own
+        if (!sfoRead(m.second + "/param.sfo").empty() && seen.insert(m.first).second) list.push_back({m.first, "", m.second, 0});
     ScanJob job;
     job.list = &list, job.app.assign(list.size(), 0);
     pthread_t t[3];

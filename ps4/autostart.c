@@ -47,6 +47,11 @@ static void nap(long seconds) {
     long t[2] = {seconds, 0};
     sys(240, (long)t, 0, 0, 0); // nanosleep
 }
+// Deleting the app leaves this payload behind, and launching a missing app makes the PS4
+// show errors. False only when the list of apps can be read and Orbita is not in it.
+static int installed(void) {
+    return exists("/user/app/" APP "/app.pkg") || exists("/mnt/ext0/user/app/" APP "/app.pkg") || !exists("/user/app");
+}
 // "what 0x8094000c" in the log, for FTP
 static void note(const char *what, uint32_t code) {
     char line[96];
@@ -157,6 +162,10 @@ void start(void) {
     note("autostart", id != 0);
     if (!id) return;
     nap(5); // the HEN must be completely loaded before anything is opened
+    if (!installed()) { // after the nap: external storage is mounted by now
+        note("app is deleted, nothing to open", 0);
+        return;
+    }
     int (*init)(void *) = load("/system/common/lib/libSceUserService.sprx", "sceUserServiceInitialize");
     int (*foreground)(int *) = load("/system/common/lib/libSceUserService.sprx", "sceUserServiceGetForegroundUser");
     // Not sceSystemServiceLaunchApp: from this process it starts the app with no user (-1),

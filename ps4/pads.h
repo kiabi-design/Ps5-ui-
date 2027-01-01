@@ -11,6 +11,7 @@ struct Pads {
     int active = -1;                  // user whose controller pressed something last
     bool connected = false;
     int count = 0;                    // controllers connected right now
+    int who[4] = {-1, -1, -1, -1};    // their users, in the order shown
     void close(int i) {
         if (handle[i] >= 0) scePadClose(handle[i]);
         handle[i] = -1;
@@ -41,7 +42,7 @@ struct Pads {
         for (int i = 0; i < 4; i++) {
             OrbisPadData d = {};
             if (handle[i] < 0 || scePadReadState(handle[i], &d) != 0 || !d.connected) continue;
-            seen[i] = time(0), connected = true, count++;
+            seen[i] = time(0), connected = true, who[count++] = user[i];
             out.buttons |= d.buttons;
             if (abs(d.leftStick.x - 128) + abs(d.leftStick.y - 128) >
                 abs(out.leftStick.x - 128) + abs(out.leftStick.y - 128))

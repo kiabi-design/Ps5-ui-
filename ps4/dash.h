@@ -188,10 +188,14 @@ static void drawDash(uint32_t *fb, FT_Face f, const Totals &d, bool ready, int p
     for (int i = 0; i < 4; i++) {
         const bool on = i < pads;
         const int line = y + 120 + i * 46;
-        rrect(fb, 712, line - 18, 18, 18, 9, on ? 0x2ecc71 : 0x808898, a);
-        text(fb, f, 28, 746, line, std::string(tr("Controller ", "Геймпад ")) + std::to_string(i + 1), 0xffffff, on ? a : a / 2);
-        std::string state = on ? tr("Connected", "Подключён") : tr("Not connected", "Не подключён");
-        text(fb, f, 24, 1208 - width(f, 24, state), line, state, 0xffffff, on ? a : a / 2);
+        batt::icon(fb, line - 8, i < 2 ? i : -1, on, a);
+        if (i < 2 && on) { // the first two show their charge
+            batt::bar(fb, line - 8, i, a);
+            continue;
+        }
+        const std::string state = std::string(tr("Controller ", "Геймпад ")) + std::to_string(i + 1) + " \xc2\xb7 " +
+                                  (on ? tr("Connected", "Подключён") : tr("Not connected", "Не подключён"));
+        text(fb, f, 22, 764, line, state, 0xffffff, on ? a : a / 2);
     }
     text(fb, f, 22, 712, y + 312, tr("Charge: hold the PS button.", "Заряд: удерживайте кнопку PS."), 0xffffff, a / 2);
     // storage

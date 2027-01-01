@@ -34,6 +34,18 @@ static void remember(const std::string &id) {
     FILE *f = fopen(RECENT, "a");
     if (f) fprintf(f, "%s\n", id.c_str()), fclose(f);
 }
+// the id started last, or ""
+static std::string lastRecent() {
+    std::string last;
+    char line[64];
+    FILE *f = fopen(RECENT, "r");
+    while (f && fgets(line, sizeof(line), f)) {
+        line[strcspn(line, "\n")] = 0;
+        if (line[0]) last = line;
+    }
+    if (f) fclose(f);
+    return last;
+}
 static void openSettings(int user, const char *uri = "pssettings:play?mode=settings") {
     const char *lib = "/system/common/lib/libSceShellUIUtil.sprx";
     int (*init)() = (int (*)())sym(lib, "sceShellUIUtilInitialize");

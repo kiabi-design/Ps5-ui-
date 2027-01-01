@@ -107,6 +107,7 @@ int main() {
     Favorites favorites;     // shown on the arc (focus 12)
     static IconPage icons;
     std::vector<int> counts;          // per tile: -1, or the number of items in a folder
+    bool firstCheck = true;           // no list of open titles has been compared yet
     int tab = 0, opened = -1;         // index of the open folder
     bool limited = false;             // the home row shows HOME_TILES at most
     sceCommonDialogInitialize();
@@ -297,24 +298,35 @@ int main() {
         favSel = middle, favPos = middle, favSpeed = 0;
     };
     // starts or resumes a title; false when another game is open or the system refuses
-    auto start = [&](const std::string &id) {
+    auto start = [&](const std::string &id, bool fromLibrary = false) {
         std::string other_game; // only one game can be open at a time
         if (!apps.count(id))
             for (auto &g : all)
                 if (g.id != id && !apps.count(g.id) && running.count(g.id)) other_game = g.name;
+        const std::string before = lastRecent();
+        // written first: the system may close this app before launch() returns
+        if (other_game.empty()) remember(id);
         int r = other_game.empty() ? launch(id.c_str()) : 0;
         if (!other_game.empty())
             status = tr("First close ", "Сначала закройте ") + other_game +
                      tr(" (Options > Close app)", " (Options > Закрыть приложение)");
-        else if (r < 0 && (unsigned)r != 0x8094000c)
+        else if (r < 0 && (unsigned)r != 0x8094000c) {
+            if (!before.empty()) remember(before); // nothing was started
             notify(tr("Launch error", "Ошибка запуска"), r),
                 status = tr("Could not start: see the pop-up code", "Не удалось запустить: код во всплывающем окне");
-        else { // move it to the front of the home row
+        } else { // move it to the front of the home row
             const std::string keep = games.empty() ? "" : games[sel].id;
-            remember(id);
             sortRecent(all);
-            rebuild(id), checked = 0, status = "";
-            if (!games.empty() && games[sel].id != id) rebuild(keep); // it is on another tab or in a folder
+            // "all" has a new order, so a check in progress would skip titles
+            scanning = false, checked = 0, running.insert(id), status = "";
+            if (fromLibrary) { // open the home screen on its section, with it first
+                tab = apps.count(id) ? 1 : 0, page = 0, focus = 0, opened = -1;
+                ui::compose(base, 0);
+                rebuild(id);
+            } else {
+                rebuild(id);
+                if (!games.empty() && games[sel].id != id) rebuild(keep); // it is on another tab or in a folder
+            }
             return true;
         }
         return false;
@@ -546,7 +558,7 @@ int main() {
                 bool close = false;
                 std::string id = down ? lib.input(down, all, apps, close) : "";
                 if (close) page = 0;
-                if (!id.empty()) status = "", start(id), lib.cell = lib.top = 0;
+                if (!id.empty()) status = "", start(id, true), lib.cell = lib.top = 0;
                 if (down) dirty = 2;
                 down = 0;
             }
@@ -944,8 +956,10 @@ int main() {
             scanning = false, checked = time;
             if (found != running) {
                 std::string started;
+                // just after a restart the last title started may still be open: it stays first
+                const bool keepOrder = firstCheck && found.count(lastRecent());
                 for (auto &id : found)
-                    if (!running.count(id)) { // newly opened (also from the PS4 menu): move to the front
+                    if (!keepOrder && !running.count(id)) { // newly opened (also from the PS4 menu): move to the front
                         remember(id);
                         started = id;
                     }
@@ -955,7 +969,7 @@ int main() {
                     rebuild(started);
                     if (games.empty() || games[sel].id != started) rebuild(keep);
                 }
-                running = found, dirty = 2;
+                running = found, dirty = 2, firstCheck = false;
                 trophyGen++, cache.clear(), cardId.clear(), shownId = ""; // trophies may have changed
             }
         }
